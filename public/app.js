@@ -189,10 +189,8 @@ async function testVinted() {
     showVintedUser(r.user);
     document.getElementById('vinted-status').textContent = 'Connecté';
     document.getElementById('vinted-status').classList.add('ok');
-  } else if (r.ok) {
-    toast('Session publique (pas de compte lié)', 'error');
   } else {
-    toast(r.message, 'error');
+    toast(r.message || 'Connexion échouée', 'error');
   }
 }
 
