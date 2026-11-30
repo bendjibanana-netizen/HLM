@@ -22,6 +22,7 @@ export class DiscordBot {
       intents: [GatewayIntentBits.Guilds],
     });
     this.channel = null;
+    this.priorityChannel = null;
   }
 
   async start() {
@@ -30,6 +31,14 @@ export class DiscordBot {
     this.client.on('ready', async () => {
       console.log(`[Discord] Connecté en tant que ${this.client.user.tag}`);
       this.channel = await this.client.channels.fetch(this.config.channelId);
+      if (this.config.priorityChannelId) {
+        try {
+          this.priorityChannel = await this.client.channels.fetch(this.config.priorityChannelId);
+          console.log(`[Discord] Salon prioritaire: #${this.priorityChannel.name}`);
+        } catch {
+          console.warn('[Discord] Salon prioritaire introuvable');
+        }
+      }
     });
 
     this.client.on('interactionCreate', (i) => this.handleInteraction(i));
@@ -269,23 +278,30 @@ export class DiscordBot {
     }
   }
 
-  async postItem(item, searchQuery) {
-    if (!this.channel) return;
+  async postItem(item, searchQuery, { priority = false } = {}) {
+    const target = (priority && this.priorityChannel) ? this.priorityChannel : this.channel;
+    if (!target) return;
 
     const embed = new EmbedBuilder()
       .setTitle(item.title)
       .setURL(item.url)
-      .setColor(COLORS.primary)
+      .setColor(priority ? COLORS.warning : COLORS.primary)
       .setThumbnail(item.photo)
-      .addFields(
-        { name: 'Prix', value: `**${item.price} €**`, inline: true },
-        { name: 'Marque', value: item.brand || 'N/A', inline: true },
-        { name: 'Taille', value: item.size || 'N/A', inline: true },
-        { name: 'Vendeur', value: item.user.login || 'Inconnu', inline: true },
-        { name: 'Favoris', value: `${item.favouriteCount}`, inline: true },
-        { name: 'Recherche', value: searchQuery, inline: true },
-      )
       .setTimestamp();
+
+    const fields = [
+      { name: 'Prix', value: `**${item.price} €**`, inline: true },
+    ];
+    if (item.brand) fields.push({ name: 'Marque', value: `${item.brand}`, inline: true });
+    if (item.size) fields.push({ name: 'Taille', value: `${item.size}`, inline: true });
+    fields.push(
+      { name: 'Vendeur', value: item.user?.login || 'Inconnu', inline: true },
+      { name: 'Recherche', value: searchQuery, inline: true },
+    );
+    if (item.favouriteCount > 0) {
+      fields.push({ name: 'Favoris', value: `${item.favouriteCount}`, inline: true });
+    }
+    embed.addFields(fields);
 
     if (item.photos?.length > 0) {
       embed.setImage(item.photos[0]);
@@ -298,7 +314,7 @@ export class DiscordBot {
         .setURL(item.url),
     );
 
-    await this.channel.send({ embeds: [embed], components: [buttons] });
+    await target.send({ embeds: [embed], components: [buttons] });
   }
 
   async destroy() {

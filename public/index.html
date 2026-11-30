@@ -62,10 +62,17 @@
             </div>
           </div>
           <div class="form-group">
-            <label>Salon</label>
+            <label>Salon (tous les articles)</label>
             <div class="select-row">
               <select id="discord-channel"><option value="">-- Sélectionner --</option></select>
             </div>
+          </div>
+          <div class="form-group">
+            <label>Salon prioritaire (bonnes affaires)</label>
+            <div class="select-row">
+              <select id="discord-priority-channel"><option value="">-- Aucun --</option></select>
+            </div>
+            <small>Les recherches marquées prioritaires iront dans ce salon</small>
           </div>
         </div>
         <div id="manual-ids" class="hidden" style="margin-top:10px">
@@ -155,7 +162,11 @@
               </select>
             </div>
           </div>
-          <button class="btn btn-success" onclick="addSearch()">Ajouter la recherche</button>
+          <label class="checkbox-row" style="margin-top:10px">
+            <input type="checkbox" id="search-priority">
+            <span>Prioritaire (bonne affaire &rarr; salon dédié)</span>
+          </label>
+          <button class="btn btn-success" onclick="addSearch()" style="margin-top:8px">Ajouter la recherche</button>
         </div>
         <div id="search-list" class="search-list"></div>
       </div>

@@ -63,6 +63,7 @@ export function createDashboard(port = 3000) {
         clientId: isPlaceholder(config.discord?.clientId) ? '' : (config.discord?.clientId || ''),
         guildId: isPlaceholder(config.discord?.guildId) ? '' : (config.discord?.guildId || ''),
         channelId: isPlaceholder(config.discord?.channelId) ? '' : (config.discord?.channelId || ''),
+        priorityChannelId: config.discord?.priorityChannelId || '',
       },
       vinted: {
         cookieSet: !!config.vinted?.cookie,
@@ -75,11 +76,12 @@ export function createDashboard(port = 3000) {
 
   app.post('/api/config/discord', (req, res) => {
     const config = getConfig();
-    const { token, clientId, guildId, channelId } = req.body;
+    const { token, clientId, guildId, channelId, priorityChannelId } = req.body;
     if (token !== undefined) config.discord.token = token;
     if (clientId !== undefined) config.discord.clientId = clientId;
     if (guildId !== undefined) config.discord.guildId = guildId;
     if (channelId !== undefined) config.discord.channelId = channelId;
+    if (priorityChannelId !== undefined) config.discord.priorityChannelId = priorityChannelId;
     saveConfig(config);
     console.log('[Config] Discord mis à jour');
     res.json({ ok: true });
@@ -179,13 +181,13 @@ export function createDashboard(port = 3000) {
   });
 
   app.post('/api/searches', (req, res) => {
-    const { query, priceMax, condition } = req.body;
+    const { query, priceMax, condition, priority } = req.body;
     if (!query || priceMax === undefined) {
       return res.status(400).json({ error: 'Titre et prix max requis' });
     }
     const statusIds = condition && ETATS[condition] ? ETATS[condition].ids : [];
-    const search = addSearch({ query, priceMax: parseFloat(priceMax), condition: condition || null, statusIds });
-    console.log(`[Recherche] Ajoutée : "${query}" (max ${priceMax} €)`);
+    const search = addSearch({ query, priceMax: parseFloat(priceMax), condition: condition || null, statusIds, priority: !!priority });
+    console.log(`[Recherche] Ajoutée : "${query}" (max ${priceMax} €)${priority ? ' [PRIORITAIRE]' : ''}`);
     res.json(search);
   });
 

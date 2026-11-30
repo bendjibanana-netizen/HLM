@@ -26,7 +26,7 @@ function saveJSON(path, data) {
 }
 
 const DEFAULT_CONFIG = {
-  discord: { token: '', clientId: '', guildId: '', channelId: '' },
+  discord: { token: '', clientId: '', guildId: '', channelId: '', priorityChannelId: '' },
   vinted: {
     cookie: '',
     domain: 'www.vinted.fr',

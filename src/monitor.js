@@ -54,7 +54,7 @@ export class Monitor {
 
         for (const item of newItems) {
           newItemIds.push(item.id);
-          await this.bot.postItem(item, search.query);
+          await this.bot.postItem(item, search.query, { priority: !!search.priority });
           await sleep(500);
         }
 

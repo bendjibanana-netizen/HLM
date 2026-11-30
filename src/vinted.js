@@ -337,25 +337,39 @@ export class VintedClient {
     }
 
     const data = await this.catalogGet('/svc-catalogue/items', params);
+
+    // Debug: log first item structure to find field names
+    if (data.items?.[0] && !this._debugLogged) {
+      this._debugLogged = true;
+      console.log('[Vinted] Structure item:', JSON.stringify(data.items[0], null, 2).slice(0, 1500));
+    }
+
     return {
-      items: (data.items || []).map(item => ({
-        id: item.id,
-        title: item.title,
-        price: parseFloat(item.price || item.total_item_price || '0'),
-        currency: item.currency || 'EUR',
-        url: `${this.baseUrl}/items/${item.id}`,
-        photo: item.photo?.url || null,
-        photos: (item.photos || []).map(p => p.url),
-        brand: item.brand_title || '',
-        size: item.size_title || '',
-        status: item.status,
-        favouriteCount: item.favourite_count || 0,
-        user: {
-          id: item.user?.id,
-          login: item.user?.login,
-        },
-      })),
-      totalEntries: data.pagination?.total_entries || 0,
+      items: (data.items || []).map(item => {
+        const rawPrice = item.price || item.total_item_price;
+        const price = typeof rawPrice === 'object'
+          ? parseFloat(rawPrice.amount || rawPrice.value || '0')
+          : parseFloat(rawPrice || '0');
+
+        return {
+          id: item.id,
+          title: item.title,
+          price,
+          currency: (typeof rawPrice === 'object' ? rawPrice.currency_code : item.currency) || 'EUR',
+          url: item.url || `${this.baseUrl}/items/${item.id}`,
+          photo: item.photo?.url || item.photo?.full_size_url || item.photos?.[0]?.url || null,
+          photos: (item.photos || []).map(p => p.url || p.full_size_url).filter(Boolean),
+          brand: item.brand_title || item.brand?.title || item.brand || '',
+          size: item.size_title || item.size?.title || item.size || '',
+          status: item.status,
+          favouriteCount: item.favourite_count || item.favourites_count || 0,
+          user: {
+            id: item.user?.id,
+            login: item.user?.login,
+          },
+        };
+      }),
+      totalEntries: data.pagination?.total_entries || data.total_entries || 0,
     };
   }
 

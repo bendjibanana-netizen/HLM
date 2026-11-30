@@ -61,7 +61,7 @@ async function loadConfig() {
 
   if (c.discord.tokenSet) {
     updateInviteLink();
-    loadGuilds(c.discord.guildId, c.discord.channelId);
+    loadGuilds(c.discord.guildId, c.discord.channelId, c.discord.priorityChannelId);
   }
 
   if (c.discord.tokenSet && c.discord.clientId && c.discord.guildId && c.discord.channelId) {
@@ -107,7 +107,7 @@ async function refreshGuilds() {
   await loadGuilds();
 }
 
-async function loadGuilds(savedGuildId, savedChannelId) {
+async function loadGuilds(savedGuildId, savedChannelId, savedPriorityChannelId) {
   const guilds = await api('/discord/guilds');
   const sel = document.getElementById('discord-guild');
   sel.innerHTML = '<option value="">-- Sélectionner --</option>';
@@ -127,7 +127,7 @@ async function loadGuilds(savedGuildId, savedChannelId) {
   }
 
   if (savedGuildId) {
-    loadChannels(savedGuildId, savedChannelId);
+    loadChannels(savedGuildId, savedChannelId, savedPriorityChannelId);
   }
 }
 
@@ -141,16 +141,27 @@ async function onGuildChange() {
   if (guildId) loadChannels(guildId);
 }
 
-async function loadChannels(guildId, savedChannelId) {
+async function loadChannels(guildId, savedChannelId, savedPriorityChannelId) {
   const channels = await api(`/discord/channels/${guildId}`);
+
   const sel = document.getElementById('discord-channel');
   sel.innerHTML = '<option value="">-- Sélectionner --</option>';
+
+  const psel = document.getElementById('discord-priority-channel');
+  psel.innerHTML = '<option value="">-- Aucun --</option>';
+
   for (const c of channels) {
     const opt = document.createElement('option');
     opt.value = c.id;
     opt.textContent = `# ${c.name}`;
     if (c.id === savedChannelId) opt.selected = true;
     sel.appendChild(opt);
+
+    const popt = document.createElement('option');
+    popt.value = c.id;
+    popt.textContent = `# ${c.name}`;
+    if (c.id === savedPriorityChannelId) popt.selected = true;
+    psel.appendChild(popt);
   }
 }
 
@@ -166,7 +177,8 @@ async function saveDiscord() {
   if (!guildId) return toast('Sélectionnez un serveur ou entrez l\'ID manuellement', 'error');
   if (!channelId) return toast('Sélectionnez un salon ou entrez l\'ID manuellement', 'error');
 
-  const body = { clientId, guildId, channelId };
+  const priorityChannelId = document.getElementById('discord-priority-channel').value;
+  const body = { clientId, guildId, channelId, priorityChannelId };
   if (token) body.token = token;
 
   await api('/config/discord', { method: 'POST', body });
@@ -242,7 +254,7 @@ async function loadSearches() {
   list.innerHTML = searches.map(s => `
     <div class="search-item">
       <div class="search-item-info">
-        <strong>${esc(s.query)}</strong>
+        <strong>${esc(s.query)}</strong>${s.priority ? '<span class="priority-badge">PRIORITAIRE</span>' : ''}
         <span>${s.priceMax} € max</span>
         <span>${s.condition ? etatLabels[s.condition] || s.condition : 'Tous états'}</span>
       </div>
@@ -255,14 +267,16 @@ async function addSearch() {
   const query = document.getElementById('search-query').value.trim();
   const priceMax = parseFloat(document.getElementById('search-price').value);
   const condition = document.getElementById('search-condition').value;
+  const priority = document.getElementById('search-priority').checked;
 
   if (!query) return toast('Entrez un titre', 'error');
   if (!priceMax || priceMax <= 0) return toast('Entrez un prix max', 'error');
 
-  await api('/searches', { method: 'POST', body: { query, priceMax, condition } });
+  await api('/searches', { method: 'POST', body: { query, priceMax, condition, priority } });
   document.getElementById('search-query').value = '';
   document.getElementById('search-price').value = '';
   document.getElementById('search-condition').value = '';
+  document.getElementById('search-priority').checked = false;
   toast('Recherche ajoutée');
   loadSearches();
   loadStatus();
