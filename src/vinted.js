@@ -24,6 +24,8 @@ const ETATS = {
 
 export { ETATS };
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
 export class VintedClient {
   constructor(config) {
     this.domain = config.domain || 'www.vinted.fr';
@@ -33,27 +35,53 @@ export class VintedClient {
     this.apiUrl = `https://api.${tld}`;
     this.accessToken = null;
     this.csrfToken = null;
+    this.anonId = null;
     this.userCookie = config.cookie || '';
-    this.sessionCookie = null;
+    this.jar = new Map();
     this.lastRefresh = 0;
+  }
+
+  get sessionCookie() {
+    return [...this.jar.keys()].find(k => k.endsWith('_session')) ? 'ok' : null;
   }
 
   setCookie(cookie) {
     this.userCookie = cookie;
+    this.invalidate();
+  }
+
+  invalidate() {
     this.accessToken = null;
     this.csrfToken = null;
-    this.sessionCookie = null;
+    this.anonId = null;
+    this.jar.clear();
     this.lastRefresh = 0;
   }
 
-  async refreshSession() {
+  absorbCookies(res) {
+    for (const c of res.headers.getSetCookie?.() || []) {
+      const pair = c.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      if (!value || /max-age=0/i.test(c)) this.jar.delete(name);
+      else this.jar.set(name, value);
+    }
+  }
+
+  jarHeader() {
+    return [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  }
+
+  async refreshSession(force = false) {
     const now = Date.now();
-    if (this.accessToken && now - this.lastRefresh < 4 * 60 * 1000) return;
+    if (!force && this.accessToken && now - this.lastRefresh < 4 * 60 * 1000) return;
 
-    const cookie = this.userCookie || '';
-
-    // Step 1: visit homepage to get session cookie
+    // Fresh anonymous session every time: stale browser cookies cause 401 on svc-catalogue
+    this.invalidate();
     console.log('[Vinted] Récupération session...');
+
     try {
       const homeRes = await fetch(this.baseUrl, {
         headers: {
@@ -64,46 +92,29 @@ export class VintedClient {
           'Sec-Fetch-Site': 'none',
           'Sec-Fetch-User': '?1',
           'Upgrade-Insecure-Requests': '1',
-          ...(cookie && { 'Cookie': cookie }),
         },
         redirect: 'follow',
       });
-
       console.log(`[Vinted] Homepage: ${homeRes.status}`);
-
-      const setCookies = homeRes.headers.getSetCookie?.() || [];
-      for (const c of setCookies) {
-        const m = c.match(/_vinted_fr_session=([^;]+)/);
-        if (m) this.sessionCookie = m[1];
-        const ct = c.match(/csrf_token=([^;]+)/);
-        if (ct) this.csrfToken = decodeURIComponent(ct[1]);
-      }
-
-      if (this.userCookie) {
-        if (!this.sessionCookie) {
-          const m = this.userCookie.match(/_vinted_fr_session=([^;]+)/);
-          if (m) this.sessionCookie = m[1];
-        }
-        if (!this.csrfToken) {
-          const ct = this.userCookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
-          if (ct) this.csrfToken = decodeURIComponent(ct[1]);
-        }
-      }
+      this.absorbCookies(homeRes);
     } catch (err) {
       console.warn('[Vinted] Erreur homepage:', err.message);
     }
 
-    // Step 2: get OAuth token
-    const oauthCookie = this.userCookie
-      || (this.sessionCookie ? `_vinted_fr_session=${this.sessionCookie}` : '');
+    this.anonId = this.jar.get('anon_id') || null;
+    const csrf = this.jar.get('csrf_token');
+    if (csrf) this.csrfToken = decodeURIComponent(csrf);
 
-    if (!oauthCookie) {
-      console.warn('[Vinted] Pas de cookie session, OAuth impossible');
+    const webToken = this.jar.get('access_token_web');
+    if (webToken) {
+      this.accessToken = webToken;
+      this.lastRefresh = now;
+      console.log('[Vinted] Token web obtenu');
       return;
     }
 
     try {
-      console.log('[Vinted] Tentative OAuth...');
+      console.log('[Vinted] Pas de access_token_web, tentative OAuth...');
       const tokenRes = await fetch(`${this.baseUrl}/oauth/token`, {
         method: 'POST',
         headers: {
@@ -112,12 +123,12 @@ export class VintedClient {
           'Referer': `${this.baseUrl}/`,
           'Origin': this.baseUrl,
           'Sec-Fetch-Site': 'same-origin',
-          'Cookie': oauthCookie,
+          ...(this.jar.size && { 'Cookie': this.jarHeader() }),
         },
         body: 'grant_type=client_credentials&client_id=web&scope=public',
       });
-
       console.log(`[Vinted] OAuth: ${tokenRes.status}`);
+      this.absorbCookies(tokenRes);
 
       if (tokenRes.ok) {
         const data = await tokenRes.json();
@@ -125,12 +136,6 @@ export class VintedClient {
           this.accessToken = data.access_token;
           this.lastRefresh = now;
           console.log('[Vinted] Token OAuth obtenu');
-
-          const setCookies = tokenRes.headers.getSetCookie?.() || [];
-          for (const c of setCookies) {
-            const m = c.match(/_vinted_fr_session=([^;]+)/);
-            if (m) this.sessionCookie = m[1];
-          }
           return;
         }
       } else {
@@ -141,25 +146,27 @@ export class VintedClient {
       console.warn('[Vinted] OAuth erreur:', err.message);
     }
 
+    const userToken = this.userCookie.match(/(?:^|;\s*)access_token_web=([^;]+)/)?.[1];
+    if (userToken) {
+      this.accessToken = userToken;
+      this.lastRefresh = now;
+      console.warn('[Vinted] Utilisation du token des cookies collés (peut être expiré)');
+      return;
+    }
+
     console.warn('[Vinted] Aucun token obtenu');
   }
 
   buildHeaders({ isPost = false } = {}) {
     const headers = { ...BROWSER_HEADERS };
 
-    if (this.accessToken) {
-      headers['Authorization'] = `Bearer ${this.accessToken}`;
-    }
+    if (this.accessToken) headers['Authorization'] = `Bearer ${this.accessToken}`;
+    if (this.anonId) headers['x-anon-id'] = this.anonId;
 
-    const cookie = this.userCookie
-      || (this.sessionCookie ? `_vinted_fr_session=${this.sessionCookie}` : '');
-    if (cookie) {
-      headers['Cookie'] = cookie;
-    }
+    const cookie = isPost ? this.userCookie : this.jarHeader();
+    if (cookie) headers['Cookie'] = cookie;
 
-    if (isPost && this.csrfToken) {
-      headers['X-CSRF-Token'] = this.csrfToken;
-    }
+    if (isPost && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken;
 
     return headers;
   }
@@ -179,20 +186,16 @@ export class VintedClient {
       }
     }
 
-    const headers = {
-      ...this.buildHeaders(),
-      'Referer': `${this.baseUrl}/`,
-      'Origin': this.baseUrl,
-    };
+    const send = () => fetch(url, {
+      headers: { ...this.buildHeaders(), 'Referer': `${this.baseUrl}/`, 'Origin': this.baseUrl },
+    });
 
-    let res = await fetch(url, { headers });
-
-    if (res.status === 401) {
-      this.accessToken = null;
-      this.lastRefresh = 0;
-      await this.refreshSession();
-      headers['Authorization'] = this.accessToken ? `Bearer ${this.accessToken}` : undefined;
-      res = await fetch(url, { headers });
+    let res = await send();
+    for (let attempt = 0; attempt < 2 && (res.status === 401 || res.status === 403); attempt++) {
+      console.warn(`[Vinted] Catalogue ${res.status}, nouvelle session (essai ${attempt + 1}/2)`);
+      await sleep(1500 * (attempt + 1));
+      await this.refreshSession(true);
+      res = await send();
     }
 
     if (!res.ok) {
@@ -220,20 +223,14 @@ export class VintedClient {
       }
     }
 
-    const headers = {
-      ...this.buildHeaders(),
-      'Referer': `${this.baseUrl}/`,
-      'Origin': this.baseUrl,
-      'Sec-Fetch-Site': 'same-origin',
-    };
+    const send = () => fetch(url, {
+      headers: { ...this.buildHeaders(), 'Referer': `${this.baseUrl}/`, 'Origin': this.baseUrl, 'Sec-Fetch-Site': 'same-origin' },
+    });
 
-    let res = await fetch(url, { headers });
-
+    let res = await send();
     if (res.status === 401) {
-      this.accessToken = null;
-      this.lastRefresh = 0;
-      await this.refreshSession();
-      res = await fetch(url, { headers: { ...this.buildHeaders(), 'Referer': `${this.baseUrl}/`, 'Origin': this.baseUrl, 'Sec-Fetch-Site': 'same-origin' } });
+      await this.refreshSession(true);
+      res = await send();
     }
 
     if (!res.ok) {
