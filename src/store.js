@@ -56,6 +56,15 @@ export function addSearch(search) {
   return entry;
 }
 
+export function updateSearch(id, fields) {
+  const searches = getSearches();
+  const idx = searches.findIndex(s => s.id === id);
+  if (idx === -1) return null;
+  Object.assign(searches[idx], fields);
+  saveJSON(SEARCHES_FILE, searches);
+  return searches[idx];
+}
+
 export function removeSearch(id) {
   const searches = getSearches();
   const idx = searches.findIndex(s => s.id === id);

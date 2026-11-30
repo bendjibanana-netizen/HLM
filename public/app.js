@@ -258,7 +258,10 @@ async function loadSearches() {
         <span>${s.priceMax} € max</span>
         <span>${s.condition ? etatLabels[s.condition] || s.condition : 'Tous états'}</span>
       </div>
-      <button class="btn btn-danger btn-sm" onclick="deleteSearch('${s.id}')">Supprimer</button>
+      <div class="search-item-actions">
+        <button class="btn btn-sm ${s.priority ? 'btn-priority-active' : 'btn-priority'}" onclick="togglePriority('${s.id}', ${!s.priority})" title="${s.priority ? 'Retirer des prioritaires' : 'Marquer comme prioritaire'}">&#9733;</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteSearch('${s.id}')">Supprimer</button>
+      </div>
     </div>
   `).join('');
 }
@@ -280,6 +283,12 @@ async function addSearch() {
   toast('Recherche ajoutée');
   loadSearches();
   loadStatus();
+}
+
+async function togglePriority(id, priority) {
+  await api(`/searches/${id}`, { method: 'PATCH', body: { priority } });
+  toast(priority ? 'Recherche marquée prioritaire' : 'Recherche retirée des prioritaires');
+  loadSearches();
 }
 
 async function deleteSearch(id) {

@@ -2,7 +2,7 @@ import express from 'express';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { getConfig, saveConfig, getSearches, addSearch, removeSearch } from './store.js';
+import { getConfig, saveConfig, getSearches, addSearch, updateSearch, removeSearch } from './store.js';
 import { VintedClient, ETATS } from './vinted.js';
 import { DiscordBot } from './bot.js';
 import { Monitor } from './monitor.js';
@@ -189,6 +189,17 @@ export function createDashboard(port = 3000) {
     const search = addSearch({ query, priceMax: parseFloat(priceMax), condition: condition || null, statusIds, priority: !!priority });
     console.log(`[Recherche] Ajoutée : "${query}" (max ${priceMax} €)${priority ? ' [PRIORITAIRE]' : ''}`);
     res.json(search);
+  });
+
+  app.patch('/api/searches/:id', (req, res) => {
+    const { priority } = req.body;
+    const updated = updateSearch(req.params.id, { priority: !!priority });
+    if (updated) {
+      console.log(`[Recherche] "${updated.query}" ${updated.priority ? '→ PRIORITAIRE' : '→ normal'}`);
+      res.json(updated);
+    } else {
+      res.status(404).json({ error: 'Introuvable' });
+    }
   });
 
   app.delete('/api/searches/:id', (req, res) => {
