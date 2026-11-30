@@ -12,6 +12,7 @@ const state = {
   online: true,
   toggleBusy: false,
   editingId: null,
+  previewSearchId: null,
   logBoot: null,
   lastLogId: 0,
 };
@@ -101,6 +102,12 @@ function ago(iso) {
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `il y a ${hours} h`;
   return new Date(iso).toLocaleDateString('fr-FR');
+}
+
+function clock(iso) {
+  const date = new Date(iso);
+  const time = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString('fr-FR')} ${time}`;
 }
 
 function until(iso) {
@@ -214,7 +221,12 @@ function searchStats(search) {
     return { text: search.warmedUp ? 'En attente du prochain scan' : 'Préparation au premier scan', error: false };
   }
   if (stat.lastError) return { text: `Erreur : ${stat.lastError}`, error: true };
-  const parts = [`${plural(stat.posted, 'annonce')} envoyée${stat.posted > 1 ? 's' : ''}`, `scan ${ago(stat.lastScanAt)}`];
+  const warmedUpAt = state.status.warmup?.[search.id];
+  const parts = [];
+  if (stat.posted) parts.push(`${plural(stat.posted, 'annonce')} envoyée${stat.posted > 1 ? 's' : ''}`);
+  else if (warmedUpAt) parts.push(`en attente des annonces publiées après ${clock(warmedUpAt)}`);
+  else parts.push('aucune annonce envoyée');
+  parts.push(`scan ${ago(stat.lastScanAt)}`);
   if (stat.matches !== null && stat.results !== null) parts.push(`${stat.matches}/${stat.results} correspondent`);
   return { text: parts.join(' · '), error: false };
 }
@@ -279,7 +291,7 @@ function searchRow(search) {
         text: '★',
         onclick: (e) => patchSearch(search, { priority: !search.priority }, e.currentTarget),
       }),
-      h('button', { class: 'btn btn-sm', type: 'button', text: 'Aperçu', onclick: (e) => runPreview(search, e.currentTarget) }),
+      h('button', { class: 'btn btn-sm', type: 'button', text: 'Aperçu', onclick: (e) => runPreview(search, e.currentTarget, search.id) }),
       h('button', { class: 'btn btn-sm', type: 'button', text: 'Modifier', onclick: () => openSearchDialog(search) }),
       h('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Supprimer', onclick: (e) => removeSearch(search, e.currentTarget) })));
 }
@@ -422,7 +434,7 @@ async function submitSearchForm(event) {
       renderSearches();
       $('search-dialog').close();
       if (!editing) {
-        toast('Recherche ajoutée : les annonces déjà en ligne sont ignorées, seules les nouvelles seront envoyées', 'success', 5000);
+        toast('Recherche ajoutée : seules les annonces publiées à partir de maintenant seront envoyées. Pour recevoir celles déjà en ligne : Aperçu → Envoyer sur Discord.', 'success', 8000);
       } else {
         toast(saved.warmedUp ? 'Recherche modifiée' : 'Recherche modifiée : elle repartira des annonces publiées à partir de maintenant', 'success', 5000);
       }
@@ -434,12 +446,13 @@ async function submitSearchForm(event) {
 
 // ---------- Preview ----------
 
-async function runPreview(search, button) {
+async function runPreview(search, button, savedId = null) {
   await withBusy(button, async () => {
     const label = button.textContent;
     button.textContent = 'Recherche…';
     try {
       const data = await api('POST', '/preview', search);
+      state.previewSearchId = savedId;
       showPreview(searchLabel(search), data);
     } catch (err) {
       toast(err.message, 'error', 7000);
@@ -483,7 +496,33 @@ function showPreview(query, data) {
           text: `Marge ${margin >= 0 ? '+' : '−'}${formatMoney(Math.abs(margin), item.currency)}`,
         }) : null));
   }));
+  const canPush = Boolean(state.previewSearchId) && data.matched > 0;
+  $('preview-footer').classList.toggle('hidden', !canPush);
+  const push = $('btn-push');
+  push.disabled = false;
+  push.textContent = `Envoyer sur Discord (${Math.min(data.matched, 15)})`;
   $('preview-dialog').showModal();
+}
+
+async function pushCurrent() {
+  const button = $('btn-push');
+  const id = state.previewSearchId;
+  if (!id) return;
+  await withBusy(button, async () => {
+    button.textContent = 'Envoi en cours…';
+    try {
+      const data = await api('POST', `/searches/${encodeURIComponent(id)}/push`);
+      toast(`${plural(data.sent, 'annonce')} envoyée${data.sent > 1 ? 's' : ''} sur Discord`);
+      if (data.error) toast(`Envoi interrompu : ${data.error}`, 'error', 8000);
+      button.textContent = 'Envoyé';
+    } catch (err) {
+      toast(err.message, 'error', 8000);
+      button.textContent = 'Réessayer';
+      return;
+    }
+    refreshStatus();
+  });
+  if (button.textContent === 'Envoyé') button.disabled = true;
 }
 
 // Shows the market box and returns the resale price used for margins (or null).
@@ -624,6 +663,20 @@ async function loadChannels() {
   fillChannelSelect(priority, channels, 'Aucun', priority.value || (sameGuild ? state.config.discord.priorityChannelId : ''));
 }
 
+async function testDiscord() {
+  await withBusy($('btn-test-discord'), async () => {
+    try {
+      const { results } = await api('POST', '/discord/test');
+      for (const r of results) {
+        if (r.ok) toast(`Salon ${r.label} : message de test envoyé, vérifiez Discord`);
+        else toast(`Salon ${r.label} : ${r.error}`, 'error', 9000);
+      }
+    } catch (err) {
+      toast(err.message, 'error', 7000);
+    }
+  });
+}
+
 async function saveDiscord() {
   await withBusy($('btn-save-discord'), async () => {
     if ($('discord-token').value.trim() && !(await verifyToken())) return;
@@ -752,6 +805,8 @@ function bindEvents() {
   }));
   $('discord-guild').addEventListener('change', loadChannels);
   $('btn-save-discord').addEventListener('click', saveDiscord);
+  $('btn-test-discord').addEventListener('click', testDiscord);
+  $('btn-push').addEventListener('click', pushCurrent);
   $('btn-save-settings').addEventListener('click', saveSettings);
   $('btn-clear-logs').addEventListener('click', () => $('log-list').replaceChildren());
   for (const button of document.querySelectorAll('[data-close]')) {

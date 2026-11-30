@@ -87,6 +87,7 @@
             <span>Mentionner <code>@here</code> pour chaque annonce prioritaire</span>
           </label>
           <div class="card-actions">
+            <button id="btn-test-discord" class="btn" type="button">Envoyer un message de test</button>
             <button id="btn-save-discord" class="btn btn-primary" type="button">Enregistrer</button>
           </div>
         </div>
@@ -205,6 +206,11 @@
       <p id="preview-summary" class="muted"></p>
       <div id="preview-market" class="market hidden"></div>
       <div id="preview-grid" class="preview-grid"></div>
+    </div>
+    <div id="preview-footer" class="dialog-footer hidden">
+      <span class="muted">Ces annonces étaient déjà en ligne : le bot n'envoie que les nouvelles. Vous pouvez les envoyer maintenant.</span>
+      <span class="spacer"></span>
+      <button id="btn-push" class="btn btn-primary" type="button">Envoyer sur Discord</button>
     </div>
   </dialog>
 

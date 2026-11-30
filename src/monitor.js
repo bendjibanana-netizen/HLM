@@ -63,6 +63,7 @@ export class Monitor {
   async cycle() {
     this.totals.nextCycleAt = null;
     let pause = false;
+    this.cycleSent = 0;
     try {
       // Priority searches first, so a listing matching both kinds lands in the priority channel.
       const searches = this.store.listSearches()
@@ -81,6 +82,13 @@ export class Monitor {
       this.totals.cycles += 1;
       this.totals.lastCycleAt = new Date().toISOString();
       this.notifier.setActivity(`${searches.length} recherche${searches.length > 1 ? 's' : ''} Vinted`);
+      if (!searches.length) {
+        log.info('Aucune recherche active : ajoutez-en une ou réactivez-en une');
+      } else if (!pause) {
+        const n = this.cycleSent;
+        const found = n ? `${n} annonce${n > 1 ? 's' : ''} envoyée${n > 1 ? 's' : ''}` : 'aucune nouvelle annonce';
+        log.info(`Scan terminé (${searches.length} recherche${searches.length > 1 ? 's' : ''}) : ${found}`);
+      }
     } catch (err) {
       log.error(`Erreur inattendue pendant le scan : ${errorMessage(err)}`);
     } finally {
@@ -144,20 +152,32 @@ export class Monitor {
       log.warn(`« ${label} » : ${skipped.length} annonces plus anciennes ignorées (maximum ${MAX_POSTS_PER_SEARCH} par scan)`);
     }
 
+    const { sent } = await this.postItems(fresh, current);
+    this.cycleSent += sent;
+    if (sent) {
+      const where = current.priority ? ' dans le salon prioritaire' : '';
+      log.success(`« ${label} » : ${sent} nouvelle${sent > 1 ? 's' : ''} annonce${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''}${where}`);
+    }
+    return 'ok';
+  }
+
+  // Posts listings in order and stops at the first error Discord will not recover from.
+  async postItems(items, search) {
+    const stat = this.statFor(search.id);
     const { resaleEstimate } = this.store.getConfig().vinted;
     let sent = 0;
-    for (const item of fresh) {
+    let fatal = null;
+    for (const item of items) {
       if (!this.running) break;
-      if (this.store.hasSeen(item.id)) continue;
       let resale = null;
       try {
-        resale = await this.estimator.estimate(this.vinted(), current, item, { marketEnabled: resaleEstimate });
+        resale = await this.estimator.estimate(this.vinted(), search, item, { marketEnabled: resaleEstimate });
       } catch (err) {
         log.warn(`Estimation de revente impossible : ${errorMessage(err)}`);
       }
       if (!this.running) break;
       try {
-        await this.notifier.postItem(item, current, resale);
+        await this.notifier.postItem(item, search, resale);
         this.store.markSeen([item.id]);
         sent += 1;
         stat.posted += 1;
@@ -165,16 +185,24 @@ export class Monitor {
         this.totals.posted += 1;
       } catch (err) {
         log.error(`Envoi Discord échoué (« ${item.title} ») : ${errorMessage(err)}`);
-        if (err?.fatal) break;
+        if (err?.fatal) {
+          fatal = err;
+          break;
+        }
       }
       await sleep(POST_DELAY_MS);
     }
+    return { sent, fatal };
+  }
 
-    if (sent) {
-      const where = current.priority ? ' dans le salon prioritaire' : '';
-      log.success(`« ${label} » : ${sent} nouvelle${sent > 1 ? 's' : ''} annonce${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''}${where}`);
-    }
-    return 'ok';
+  // Sends the listings currently online for a search (the ones the first scan set aside).
+  async pushCurrent(search, limit = MAX_POSTS_PER_SEARCH) {
+    const result = await fetchListings(this.vinted(), search);
+    const matching = result.items.filter((item) => matchesSearch(item, search)).sort(compareChronological);
+    const { sent, fatal } = await this.postItems(matching.slice(-limit), search);
+    if (fatal && !sent) throw fatal;
+    log.success(`« ${searchLabel(search)} » : ${sent} annonce${sent > 1 ? 's' : ''} actuelle${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''} à la demande`);
+    return { sent, matched: matching.length, error: fatal ? errorMessage(fatal) : null };
   }
 
   status() {

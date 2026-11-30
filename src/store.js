@@ -253,6 +253,7 @@ function loadSearches() {
       ...parsed,
       // Searches from older versions already ran, so they are not re-initialised.
       warmedUp: entry.warmedUp === undefined ? true : entry.warmedUp === true,
+      warmedUpAt: typeof entry.warmedUpAt === 'string' ? entry.warmedUpAt : null,
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : now,
       updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : now,
     });
@@ -282,7 +283,9 @@ export function getSearch(id) {
 
 export function createSearch(input) {
   const now = new Date().toISOString();
-  const search = { id: newId(), ...parseSearch(input), warmedUp: false, createdAt: now, updatedAt: now };
+  const search = {
+    id: newId(), ...parseSearch(input), warmedUp: false, warmedUpAt: null, createdAt: now, updatedAt: now,
+  };
   allSearches().push(search);
   persistSearches();
   return structuredClone(search);
@@ -299,6 +302,7 @@ export function updateSearch(id, input) {
     ...parsed,
     // New criteria = new result set: re-initialise so old listings are not flooded.
     warmedUp: sameCriteria(current, parsed) ? current.warmedUp : false,
+    warmedUpAt: sameCriteria(current, parsed) ? current.warmedUpAt : null,
     updatedAt: new Date().toISOString(),
   };
   list[index] = next;
@@ -310,6 +314,7 @@ export function markWarmedUp(id) {
   const search = allSearches().find((s) => s.id === id);
   if (!search || search.warmedUp) return;
   search.warmedUp = true;
+  search.warmedUpAt = new Date().toISOString();
   persistSearches();
 }
 

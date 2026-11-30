@@ -27,23 +27,31 @@ const route = (handler) => (req, res, next) => {
   Promise.resolve(handler(req, res)).catch(next);
 };
 
-async function discordGet(path, token) {
+async function discordRequest(path, token, { method = 'GET', body, forbidden, notFound } = {}) {
   let res;
   try {
     res = await fetch(`${DISCORD_API}${path}`, {
-      headers: { Authorization: `Bot ${token}`, 'User-Agent': `DiscordBot (hlm-vinted-bot, ${APP_VERSION})` },
+      method,
+      headers: {
+        Authorization: `Bot ${token}`,
+        'User-Agent': `DiscordBot (hlm-vinted-bot, ${APP_VERSION})`,
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
+      body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
     throw new HttpError(502, 'Impossible de joindre Discord : vérifiez votre connexion internet');
   }
   if (res.status === 401) throw new HttpError(400, 'Token Discord invalide');
-  if (res.status === 403) throw new HttpError(403, "Le bot n'a pas accès à ce serveur");
-  if (res.status === 404) throw new HttpError(404, 'Serveur Discord introuvable');
+  if (res.status === 403) throw new HttpError(403, forbidden ?? "Le bot n'a pas accès à ce serveur");
+  if (res.status === 404) throw new HttpError(404, notFound ?? 'Serveur Discord introuvable');
   if (res.status === 429) throw new HttpError(429, 'Discord limite les requêtes, réessayez dans quelques secondes');
   if (!res.ok) throw new HttpError(502, `Erreur Discord (HTTP ${res.status})`);
   return res.json();
 }
+
+const discordGet = (path, token) => discordRequest(path, token);
 
 function publicConfig(config) {
   const { token, ...discord } = config.discord;
@@ -124,7 +132,8 @@ export function createServer({ store, service, port, host }) {
   });
 
   app.get('/api/status', (req, res) => {
-    res.json(service.status());
+    const warmup = Object.fromEntries(store.listSearches().map((s) => [s.id, s.warmedUpAt]));
+    res.json({ ...service.status(), warmup });
   });
 
   // ---------- Bot ----------
@@ -196,6 +205,36 @@ export function createServer({ store, service, port, host }) {
       .sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1])
       .map(({ order, ...c }) => c);
     res.json(textChannels);
+  }));
+
+  app.post('/api/discord/test', route(async (req, res) => {
+    const { token, channelId, priorityChannelId } = store.getConfig().discord;
+    if (!token) throw new HttpError(400, "Enregistrez d'abord le token du bot");
+    if (!channelId) throw new HttpError(400, "Choisissez et enregistrez d'abord le salon principal");
+
+    const targets = [['principal', channelId]];
+    if (priorityChannelId) targets.push(['prioritaire', priorityChannelId]);
+    const results = [];
+    for (const [label, id] of targets) {
+      try {
+        await discordRequest(`/channels/${id}/messages`, token, {
+          method: 'POST',
+          body: {
+            content: `Message de test HLM : le bot peut publier dans ce salon (salon ${label}).`,
+            allowed_mentions: { parse: [] },
+          },
+          forbidden: "le bot n'a pas les permissions « Voir le salon » et « Envoyer des messages » dans ce salon",
+          notFound: "salon introuvable : le bot n'est pas sur ce serveur ou le salon a été supprimé",
+        });
+        results.push({ label, ok: true });
+      } catch (err) {
+        results.push({ label, ok: false, error: errorMessage(err) });
+      }
+    }
+    const failed = results.filter((r) => !r.ok);
+    if (failed.length) log.warn(`Test Discord : ${failed.map((r) => `salon ${r.label} — ${r.error}`).join(' ; ')}`);
+    else log.success('Test Discord réussi : le bot peut publier dans vos salons');
+    res.json({ results });
   }));
 
   app.put('/api/config/discord', route(async (req, res) => {
@@ -275,6 +314,17 @@ export function createServer({ store, service, port, host }) {
     log.info(`Recherche supprimée : « ${searchLabel(removed)} »`);
     res.status(204).end();
   });
+
+  app.post('/api/searches/:id/push', route(async (req, res) => {
+    const search = store.getSearch(req.params.id);
+    if (!search) throw new HttpError(404, 'Recherche introuvable');
+    try {
+      res.json(await service.pushCurrent(search));
+    } catch (err) {
+      if (err instanceof UserError) throw err;
+      throw new HttpError(502, errorMessage(err));
+    }
+  }));
 
   app.post('/api/preview', route(async (req, res) => {
     const search = store.parseSearch(req.body);

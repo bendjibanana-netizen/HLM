@@ -89,6 +89,13 @@ export class BotService {
     log.info('Bot arrêté');
   }
 
+  async pushCurrent(search) {
+    if (this.state !== 'running' || !this.monitor) {
+      throw new UserError("Démarrez d'abord le bot pour envoyer des annonces sur Discord");
+    }
+    return this.monitor.pushCurrent(search);
+  }
+
   status() {
     return {
       state: this.state,
