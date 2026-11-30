@@ -19,6 +19,10 @@ export class VintedClient {
     this.lastRefresh = 0;
   }
 
+  setCookie(cookie) {
+    this.userCookie = cookie;
+  }
+
   async refreshSession() {
     const now = Date.now();
     if (this.sessionCookie && now - this.lastRefresh < 5 * 60 * 1000) return;
@@ -124,6 +128,25 @@ export class VintedClient {
     return res.json();
   }
 
+  async testConnection() {
+    try {
+      await this.refreshSession();
+      if (!this.userCookie) {
+        return { ok: true, authenticated: false, message: 'Session publique active (recherche uniquement)' };
+      }
+      const data = await this.apiGet('/api/v2/users/current');
+      const user = data.user || data;
+      return {
+        ok: true,
+        authenticated: true,
+        user: { id: user.id, login: user.login, photo: user.photo?.url },
+        message: `Connecté : ${user.login}`,
+      };
+    } catch (err) {
+      return { ok: false, authenticated: false, message: err.message };
+    }
+  }
+
   async search({ query, priceMax, statusIds, page = 1, perPage = 20 }) {
     const params = {
       search_text: query,
@@ -168,7 +191,7 @@ export class VintedClient {
   }
 
   async makeOffer(itemId, price) {
-    return this.apiPost(`/api/v2/transactions`, {
+    return this.apiPost('/api/v2/transactions', {
       item_id: itemId,
       offer_price: price,
     });

@@ -1,7 +1,9 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 
-const DATA_DIR = join(dirname(new URL(import.meta.url).pathname), '..', 'data');
+const ROOT_DIR = join(dirname(new URL(import.meta.url).pathname), '..');
+const DATA_DIR = join(ROOT_DIR, 'data');
+const CONFIG_FILE = join(ROOT_DIR, 'config.json');
 const SEARCHES_FILE = join(DATA_DIR, 'searches.json');
 const SEEN_FILE = join(DATA_DIR, 'seen.json');
 
@@ -20,6 +22,24 @@ function loadJSON(path, fallback) {
 function saveJSON(path, data) {
   ensureDataDir();
   writeFileSync(path, JSON.stringify(data, null, 2));
+}
+
+const DEFAULT_CONFIG = {
+  discord: { token: '', clientId: '', guildId: '', channelId: '' },
+  vinted: {
+    cookie: '',
+    domain: 'www.vinted.fr',
+    autoMessage: "Bonjour, votre article m'intéresse ! Est-il toujours disponible ?",
+    intervalSeconds: 30,
+  },
+};
+
+export function getConfig() {
+  return loadJSON(CONFIG_FILE, structuredClone(DEFAULT_CONFIG));
+}
+
+export function saveConfig(config) {
+  writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
 
 export function getSearches() {
