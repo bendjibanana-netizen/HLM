@@ -48,7 +48,7 @@ export function createDashboard(port = 3000) {
     res.json({
       bot: botRunning,
       discordConfigured: !!(config.discord?.token && !config.discord.token.startsWith('VOTRE_')),
-      vintedConfigured: !!config.vinted?.cookie,
+      vintedConfigured: true,
       vintedUser,
       searchCount: getSearches().length,
     });

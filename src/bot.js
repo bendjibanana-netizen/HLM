@@ -295,18 +295,7 @@ export class DiscordBot {
       new ButtonBuilder()
         .setLabel('Voir sur Vinted')
         .setStyle(ButtonStyle.Link)
-        .setURL(item.url)
-        .setEmoji('🔗'),
-      new ButtonBuilder()
-        .setCustomId(`offer:${item.id}`)
-        .setLabel('Faire une offre')
-        .setStyle(ButtonStyle.Success)
-        .setEmoji('💰'),
-      new ButtonBuilder()
-        .setCustomId(`automsg:${item.id}:${item.user.id}`)
-        .setLabel('Message auto')
-        .setStyle(ButtonStyle.Primary)
-        .setEmoji('✉️'),
+        .setURL(item.url),
     );
 
     await this.channel.send({ embeds: [embed], components: [buttons] });

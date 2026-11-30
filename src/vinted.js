@@ -319,27 +319,7 @@ export class VintedClient {
       return result;
     }
 
-    // Test user auth
-    if (!this.userCookie) {
-      result.message = 'Recherche OK - collez vos cookies pour lier votre compte';
-      return result;
-    }
-
-    try {
-      const data = await this.apiGet('/api/v2/users/current');
-      const user = data.user || data;
-      if (user?.id && user?.login) {
-        result.authenticated = true;
-        result.user = { id: user.id, login: user.login, photo: user.photo?.url };
-        result.message = `Connecté : ${user.login}`;
-        result.details.push(`Utilisateur: ${user.login}`);
-        return result;
-      }
-    } catch (err) {
-      result.details.push(`Auth: ${err.message}`);
-    }
-
-    result.message = `Recherche OK mais compte non lié (${result.details.join(' | ')})`;
+    result.message = `Recherche OK (${result.details.join(' | ')})`;
     return result;
   }
 
