@@ -110,6 +110,10 @@
             <small id="interval-hint"></small>
           </div>
           <label class="check">
+            <input id="setting-resale" type="checkbox">
+            <span>Estimer le prix de revente en comparant avec les annonces similaires en ligne <span class="muted">(2 requêtes Vinted de plus par recherche toutes les 30 min)</span></span>
+          </label>
+          <label class="check">
             <input id="setting-autostart" type="checkbox">
             <span>Démarrer le bot automatiquement au lancement du programme</span>
           </label>
@@ -153,6 +157,11 @@
             <input id="f-price-max" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Aucun">
           </div>
         </div>
+        <div class="field">
+          <label for="f-resale">Prix de revente visé (€) <span class="muted">— facultatif</span></label>
+          <input id="f-resale" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Vide = estimé automatiquement d'après les annonces similaires">
+          <small>Sert à calculer la marge affichée sur Discord.</small>
+        </div>
         <fieldset class="field">
           <legend>États acceptés <span class="muted">(aucun coché = tous)</span></legend>
           <div id="f-conditions" class="chips"></div>
@@ -187,6 +196,7 @@
     </div>
     <div class="dialog-body">
       <p id="preview-summary" class="muted"></p>
+      <div id="preview-market" class="market hidden"></div>
       <div id="preview-grid" class="preview-grid"></div>
     </div>
   </dialog>

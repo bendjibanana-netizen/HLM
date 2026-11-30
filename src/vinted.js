@@ -307,11 +307,11 @@ export class VintedClient {
     throw new VintedError('Vinted ne répond pas', { code: 'network' });
   }
 
-  searchUrl({ query, priceMin, priceMax, conditionIds, perPage }) {
+  searchUrl({ query, priceMin, priceMax, conditionIds, perPage, page = 1 }) {
     const params = new URLSearchParams({
       search_text: query,
       order: 'newest_first',
-      page: '1',
+      page: String(page),
       per_page: String(perPage),
     });
     if (priceMin !== null && priceMin !== undefined) params.set('price_from', String(priceMin));
@@ -320,9 +320,13 @@ export class VintedClient {
     return `${this.apiOrigin}/svc-catalogue/items?${params}`;
   }
 
-  async search({ query, priceMin = null, priceMax = null, conditionIds = [], perPage = 30 }) {
+  catalogUrl(query) {
+    return `${this.webOrigin}/catalog?${new URLSearchParams({ search_text: query })}`;
+  }
+
+  async search({ query, priceMin = null, priceMax = null, conditionIds = [], perPage = 30, page = 1 }) {
     const useStatus = conditionIds.length > 0 && this.statusFilterAccepted;
-    const base = { query, priceMin, priceMax, perPage };
+    const base = { query, priceMin, priceMax, perPage, page };
     let data;
     try {
       data = await this.getJson(this.searchUrl({ ...base, conditionIds: useStatus ? conditionIds : [] }));

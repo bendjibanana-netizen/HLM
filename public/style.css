@@ -367,6 +367,22 @@ input.invalid { border-color: var(--danger); }
 .preview-price { font-weight: 700; }
 .preview-name { font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .preview-extra { font-size: 11px; color: var(--muted); }
+.preview-margin { font-size: 12px; font-weight: 600; }
+.preview-margin.up { color: var(--success); }
+.preview-margin.down { color: var(--danger); }
+
+.market {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.market strong { font-size: 15px; }
+.market .spacer { flex: 1; }
 
 /* ---------- Toasts ---------- */
 

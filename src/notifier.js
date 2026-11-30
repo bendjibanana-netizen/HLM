@@ -41,7 +41,46 @@ export function formatPrice(amount, currency) {
   }
 }
 
-export function buildItemMessage(item, search, { domain, ping }) {
+function signed(amount, format) {
+  return `${amount >= 0 ? '+' : '−'}${format(Math.abs(amount))}`;
+}
+
+function resaleFields(resale, currency) {
+  if (!resale) return [];
+  const money = (n) => formatPrice(n, currency);
+  const { market } = resale;
+
+  let value;
+  if (resale.source === 'manual') {
+    value = money(resale.target);
+    if (resale.marketUsable) value += `\nMarché ≈ ${money(market.median)} (${market.count} annonces)`;
+  } else if (resale.source === 'market') {
+    value = `≈ ${money(market.median)}\n${market.count} annonces similaires · ${money(market.low)} – ${money(market.high)}`;
+  } else if (market === null) {
+    value = 'Comparaison indisponible';
+  } else if (market) {
+    value = `Pas assez d'annonces similaires (${market.count})`;
+  } else {
+    return [];
+  }
+
+  const fields = [{ name: resale.source === 'manual' ? 'Revente visée' : 'Revente estimée', value, inline: true }];
+  if (resale.margin !== null) {
+    let margin = signed(resale.margin, money);
+    if (resale.vsMarket !== null) {
+      const percent = Math.round(resale.vsMarket * 100);
+      margin += percent === 0 ? '\nPrix au niveau du marché' : `\nPrix ${signed(percent, String)} % vs marché`;
+    }
+    fields.push({ name: 'Marge (hors port)', value: margin, inline: true });
+  }
+  return fields;
+}
+
+export function compareUrl(domain, query) {
+  return `https://${domain}/catalog?${new URLSearchParams({ search_text: query })}`;
+}
+
+export function buildItemMessage(item, search, { domain, ping, resale = null }) {
   const priority = search.priority === true;
   const main = new EmbedBuilder()
     .setColor(priority ? COLOR_PRIORITY : COLOR_DEFAULT)
@@ -58,6 +97,7 @@ export function buildItemMessage(item, search, { domain, ping }) {
   if (item.totalPrice !== null && item.price !== null && item.totalPrice > item.price) {
     fields.push({ name: 'Total acheteur', value: formatPrice(item.totalPrice, item.currency), inline: true });
   }
+  fields.push(...resaleFields(resale, item.currency));
   if (item.brand) fields.push({ name: 'Marque', value: truncate(item.brand, 1024), inline: true });
   if (item.size) fields.push({ name: 'Taille', value: truncate(item.size, 1024), inline: true });
   if (item.condition) fields.push({ name: 'État', value: truncate(item.condition, 1024), inline: true });
@@ -78,6 +118,7 @@ export function buildItemMessage(item, search, { domain, ping }) {
 
   const buttons = [
     new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Voir sur Vinted').setURL(item.url),
+    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Comparer les prix').setURL(compareUrl(domain, search.query)),
   ];
   if (item.seller.url) {
     buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Profil du vendeur').setURL(item.seller.url));
@@ -189,13 +230,13 @@ export class DiscordNotifier {
     return channel;
   }
 
-  async postItem(item, search) {
+  async postItem(item, search, resale = null) {
     const target = search.priority && this.priorityChannel ? this.priorityChannel : this.channel;
     if (!target) throw Object.assign(new Error('Bot Discord arrêté'), { fatal: true });
 
     let payload;
     try {
-      payload = buildItemMessage(item, search, { domain: this.domain, ping: this.priorityPing });
+      payload = buildItemMessage(item, search, { domain: this.domain, ping: this.priorityPing, resale });
     } catch {
       payload = fallbackMessage(item);
     }

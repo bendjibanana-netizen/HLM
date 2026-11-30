@@ -111,6 +111,7 @@ function normalizeConfig(raw) {
     vinted: {
       domain: DOMAINS.some((x) => x.value === v.domain) ? v.domain : DEFAULT_DOMAIN,
       intervalSeconds: clampInt(v.intervalSeconds, INTERVAL_MIN, INTERVAL_MAX, INTERVAL_DEFAULT),
+      resaleEstimate: v.resaleEstimate !== false,
     },
     autoStart: src.autoStart === true,
   };
@@ -184,10 +185,13 @@ export function parseSearch(input) {
   if (priceMin !== null && priceMax !== null && priceMin > priceMax) {
     throw new ValidationError('Le prix minimum est supérieur au prix maximum');
   }
+  const resalePrice = parsePrice(src.resalePrice, 'Prix de revente visé');
+  if (resalePrice === 0) throw new ValidationError('Le prix de revente visé doit être supérieur à 0');
   return {
     query,
     priceMin,
     priceMax,
+    resalePrice,
     conditions: parseConditions(src.conditions, src.condition),
     exclude: parseWords(src.exclude),
     strict: src.strict === true,
@@ -216,7 +220,7 @@ function loadSearches() {
       parsed = parseSearch(entry);
     } catch {
       try {
-        parsed = parseSearch({ ...entry, priceMin: null, priceMax: null });
+        parsed = parseSearch({ ...entry, priceMin: null, priceMax: null, resalePrice: null });
         log.warn(`Recherche « ${parsed.query} » : prix invalides ignorés`);
       } catch {
         continue;

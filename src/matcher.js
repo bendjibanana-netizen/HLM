@@ -3,11 +3,11 @@ import { CONDITIONS } from './constants.js';
 export function normalizeText(value) {
   return String(value ?? '')
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 }
 
-function words(value) {
+export function words(value) {
   return normalizeText(value).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
 }
 

@@ -1,6 +1,7 @@
 import { CONDITIONS } from './constants.js';
 import { VintedClient } from './vinted.js';
 import { matchesSearch, compareChronological } from './matcher.js';
+import { ResaleEstimator } from './pricing.js';
 import { createLogger, errorMessage } from './logger.js';
 
 const log = createLogger('Surveillance');
@@ -18,6 +19,7 @@ export class Monitor {
     this.store = store;
     this.notifier = notifier;
     this.client = null;
+    this.estimator = new ResaleEstimator();
     this.running = false;
     this.timer = null;
     this.cycleTask = null;
@@ -150,12 +152,20 @@ export class Monitor {
       log.warn(`« ${current.query} » : ${skipped.length} annonces plus anciennes ignorées (maximum ${MAX_POSTS_PER_SEARCH} par scan)`);
     }
 
+    const { resaleEstimate } = this.store.getConfig().vinted;
     let sent = 0;
     for (const item of fresh) {
       if (!this.running) break;
       if (this.store.hasSeen(item.id)) continue;
+      let resale = null;
       try {
-        await this.notifier.postItem(item, current);
+        resale = await this.estimator.estimate(this.vinted(), current, item, { marketEnabled: resaleEstimate });
+      } catch (err) {
+        log.warn(`Estimation de revente impossible : ${errorMessage(err)}`);
+      }
+      if (!this.running) break;
+      try {
+        await this.notifier.postItem(item, current, resale);
         this.store.markSeen([item.id]);
         sent += 1;
         stat.posted += 1;

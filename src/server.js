@@ -8,6 +8,7 @@ import { ValidationError, isSnowflake, cleanToken } from './store.js';
 import { UserError } from './service.js';
 import { VintedClient } from './vinted.js';
 import { matchesSearch } from './matcher.js';
+import { ResaleEstimator, MIN_SAMPLE } from './pricing.js';
 import { createLogger, errorMessage, logEvents, recentLogs } from './logger.js';
 
 const log = createLogger('Dashboard');
@@ -58,6 +59,7 @@ function previewItem(item) {
     title: item.title,
     url: item.url,
     price: item.price,
+    totalPrice: item.totalPrice,
     currency: item.currency,
     brand: item.brand,
     size: item.size,
@@ -100,6 +102,7 @@ export function createServer({ store, service, port, host }) {
     }
   };
 
+  const previewEstimator = new ResaleEstimator();
   const previewClients = new Map();
   const previewClient = (domain) => {
     if (!previewClients.has(domain)) previewClients.set(domain, new VintedClient(domain));
@@ -226,7 +229,7 @@ export function createServer({ store, service, port, host }) {
       throw new ValidationError(`L'intervalle doit être un nombre entier entre ${INTERVAL_MIN} et ${INTERVAL_MAX} secondes`);
     }
     const config = store.updateConfig({
-      vinted: { domain: body.domain, intervalSeconds: interval },
+      vinted: { domain: body.domain, intervalSeconds: interval, resaleEstimate: body.resaleEstimate !== false },
       autoStart: body.autoStart === true,
     });
     log.info(`Paramètres enregistrés (${config.vinted.domain}, scan toutes les ${interval} s)`);
@@ -274,10 +277,11 @@ export function createServer({ store, service, port, host }) {
 
   app.post('/api/preview', route(async (req, res) => {
     const search = store.parseSearch(req.body);
-    const { domain } = store.getConfig().vinted;
+    const { domain, resaleEstimate } = store.getConfig().vinted;
+    const client = previewClient(domain);
     let result;
     try {
-      result = await previewClient(domain).search({
+      result = await client.search({
         query: search.query,
         priceMin: search.priceMin,
         priceMax: search.priceMax,
@@ -287,11 +291,19 @@ export function createServer({ store, service, port, host }) {
       throw new HttpError(502, errorMessage(err));
     }
     const matching = result.items.filter((item) => matchesSearch(item, search));
+    const market = resaleEstimate ? await previewEstimator.market(client, search) : undefined;
     res.json({
       total: result.total,
       fetched: result.items.length,
       matched: matching.length,
       items: matching.slice(0, 12).map(previewItem),
+      resale: {
+        enabled: resaleEstimate,
+        target: search.resalePrice,
+        market: market ?? null,
+        minSample: MIN_SAMPLE,
+        compareUrl: client.catalogUrl(search.query),
+      },
     });
   }));
 

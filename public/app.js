@@ -240,6 +240,7 @@ function searchRow(search) {
   if (search.conditions.length) {
     tags.push(h('span', { class: 'tag', text: search.conditions.map((k) => state.conditions[k]?.label ?? k).join(', ') }));
   }
+  if (search.resalePrice !== null) tags.push(h('span', { class: 'tag', text: `Revente visée ${formatNumber(search.resalePrice)} €` }));
   if (search.exclude.length) tags.push(h('span', { class: 'tag', text: `Sans : ${search.exclude.join(', ')}` }));
   if (search.strict) tags.push(h('span', { class: 'tag', text: 'Titre strict' }));
 
@@ -341,13 +342,14 @@ function openSearchDialog(search = null) {
   $('f-query').value = search?.query ?? '';
   $('f-price-min').value = search?.priceMin ?? '';
   $('f-price-max').value = search?.priceMax ?? '';
+  $('f-resale').value = search?.resalePrice ?? '';
   for (const input of $('f-conditions').querySelectorAll('input')) {
     input.checked = Boolean(search?.conditions.includes(input.value));
   }
   $('f-exclude').value = search ? search.exclude.join(', ') : '';
   $('f-strict').checked = Boolean(search?.strict);
   $('f-priority').checked = Boolean(search?.priority);
-  for (const input of [$('f-query'), $('f-price-min'), $('f-price-max')]) input.classList.remove('invalid');
+  for (const input of [$('f-query'), $('f-price-min'), $('f-price-max'), $('f-resale')]) input.classList.remove('invalid');
   setFormError(null);
   $('search-dialog').showModal();
   $('f-query').focus();
@@ -355,9 +357,10 @@ function openSearchDialog(search = null) {
 
 // Returns the form values, or null after showing an error.
 function readSearchForm() {
-  for (const [id, label] of [['f-price-min', 'Prix minimum'], ['f-price-max', 'Prix maximum']]) {
+  const fields = [['f-price-min', 'Prix minimum', 0], ['f-price-max', 'Prix maximum', 0], ['f-resale', 'Prix de revente visé', 0.01]];
+  for (const [id, label, min] of fields) {
     const input = $(id);
-    const bad = input.validity.badInput || (input.value !== '' && Number(input.value) < 0);
+    const bad = input.validity.badInput || (input.value !== '' && Number(input.value) < min);
     input.classList.toggle('invalid', bad);
     if (bad) {
       setFormError(`${label} invalide`);
@@ -379,10 +382,12 @@ function readSearchForm() {
     return null;
   }
   setFormError(null);
+  const resale = $('f-resale').value;
   return {
     query,
     priceMin: min === '' ? null : Number(min),
     priceMax: max === '' ? null : Number(max),
+    resalePrice: resale === '' ? null : Number(resale),
     conditions: [...$('f-conditions').querySelectorAll('input:checked')].map((i) => i.value),
     exclude: $('f-exclude').value,
     strict: $('f-strict').checked,
@@ -439,19 +444,67 @@ function showPreview(query, data) {
   if (!data.fetched) summary = 'Aucune annonce trouvée sur Vinted pour ces mots-clés.';
   $('preview-summary').textContent = summary;
 
+  const target = renderMarket(data.resale, data.items[0]?.currency || 'EUR');
+
   $('preview-grid').replaceChildren(...data.items.map((item) => {
     const extra = [item.brand, item.size, item.condition].filter(Boolean).join(' · ');
+    const cost = item.totalPrice ?? item.price;
+    const margin = target !== null && cost !== null ? Math.round((target - cost) * 100) / 100 : null;
     const image = isHttpsUrl(item.photo)
-      ? h('img', { src: item.photo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+      ? h('img', {
+        src: item.photo,
+        alt: '',
+        loading: 'lazy',
+        referrerpolicy: 'no-referrer',
+        onerror: (e) => e.currentTarget.replaceWith(h('div', { class: 'no-photo', text: 'Photo indisponible' })),
+      })
       : h('div', { class: 'no-photo', text: 'Pas de photo' });
     return h('a', { class: 'preview-card', href: isHttpsUrl(item.url) ? item.url : '#', target: '_blank', rel: 'noopener noreferrer' },
       image,
       h('div', { class: 'preview-info' },
         h('span', { class: 'preview-price', text: formatMoney(item.price, item.currency) || 'Prix inconnu' }),
         h('span', { class: 'preview-name', text: item.title }),
-        extra ? h('span', { class: 'preview-extra', text: extra }) : null));
+        extra ? h('span', { class: 'preview-extra', text: extra }) : null,
+        margin !== null ? h('span', {
+          class: `preview-margin ${margin >= 0 ? 'up' : 'down'}`,
+          text: `Marge ${margin >= 0 ? '+' : '−'}${formatMoney(Math.abs(margin), item.currency)}`,
+        }) : null));
   }));
   $('preview-dialog').showModal();
+}
+
+// Shows the market box and returns the resale price used for margins (or null).
+function renderMarket(resale, currency) {
+  const box = $('preview-market');
+  const market = resale?.market;
+  const usable = Boolean(market && market.count >= resale.minSample);
+  const target = resale?.target ?? (usable ? market.median : null);
+
+  let text;
+  if (!resale?.enabled && resale?.target === null) {
+    box.classList.add('hidden');
+    return null;
+  }
+  if (usable) {
+    text = `Marché : ≈ ${formatMoney(market.median, currency)} (fourchette ${formatMoney(market.low, currency)} – ${formatMoney(market.high, currency)}, ${plural(market.count, 'annonce')} similaire${market.count > 1 ? 's' : ''} en ligne)`;
+  } else if (!resale.enabled) {
+    text = 'Estimation automatique désactivée dans les paramètres';
+  } else if (market) {
+    text = `Pas assez d'annonces similaires pour estimer le marché (${market.count})`;
+  } else {
+    text = 'Comparaison avec le marché indisponible pour le moment';
+  }
+
+  box.replaceChildren(...[
+    h('span', { text }),
+    resale.target !== null ? h('strong', { text: `Revente visée : ${formatMoney(resale.target, currency)}` }) : null,
+    h('span', { class: 'spacer' }),
+    isHttpsUrl(resale.compareUrl)
+      ? h('a', { class: 'btn btn-sm', href: resale.compareUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Comparer sur Vinted' })
+      : null,
+  ].filter(Boolean));
+  box.classList.remove('hidden');
+  return target;
 }
 
 // ---------- Discord ----------
@@ -596,6 +649,7 @@ function renderSettings() {
   interval.value = state.config.vinted.intervalSeconds;
   $('interval-hint').textContent = `Entre ${intervalMin} et ${intervalMax} s. Trop court = risque de blocage par Vinted : 30 à 90 s est un bon compromis.`;
   $('setting-autostart').checked = state.config.autoStart;
+  $('setting-resale').checked = state.config.vinted.resaleEstimate;
 }
 
 async function saveSettings() {
@@ -613,6 +667,7 @@ async function saveSettings() {
       const data = await api('PUT', '/config/general', {
         domain: $('setting-domain').value,
         intervalSeconds: interval,
+        resaleEstimate: $('setting-resale').checked,
         autoStart: $('setting-autostart').checked,
       });
       state.config = data.config;
