@@ -60,6 +60,7 @@ async function loadConfig() {
   document.getElementById('vinted-interval').value = c.vinted.intervalSeconds;
 
   if (c.discord.tokenSet) {
+    updateInviteLink();
     loadGuilds(c.discord.guildId, c.discord.channelId);
   }
 
@@ -83,10 +84,27 @@ async function testDiscord() {
   if (r.ok) {
     toast(`Bot connecté : ${r.user.username}`);
     await api('/config/discord', { method: 'POST', body: { token } });
+    updateInviteLink();
     loadGuilds();
   } else {
     toast(r.message, 'error');
   }
+}
+
+function updateInviteLink() {
+  const clientId = document.getElementById('discord-clientid').value;
+  const box = document.getElementById('discord-invite-box');
+  const link = document.getElementById('discord-invite-link');
+  if (clientId) {
+    const url = `https://discord.com/api/oauth2/authorize?client_id=${clientId}&permissions=2147534848&scope=bot%20applications.commands`;
+    link.href = url;
+    box.classList.remove('hidden');
+  }
+}
+
+async function refreshGuilds() {
+  toast('Rafraîchissement...');
+  await loadGuilds();
 }
 
 async function loadGuilds(savedGuildId, savedChannelId) {
@@ -100,9 +118,22 @@ async function loadGuilds(savedGuildId, savedChannelId) {
     if (g.id === savedGuildId) opt.selected = true;
     sel.appendChild(opt);
   }
+
+  const hint = document.getElementById('guild-hint');
+  if (guilds.length === 0) {
+    hint.classList.remove('hidden');
+  } else {
+    hint.classList.add('hidden');
+  }
+
   if (savedGuildId) {
     loadChannels(savedGuildId, savedChannelId);
   }
+}
+
+function toggleManualIds(e) {
+  e.preventDefault();
+  document.getElementById('manual-ids').classList.toggle('hidden');
 }
 
 async function onGuildChange() {
@@ -126,12 +157,14 @@ async function loadChannels(guildId, savedChannelId) {
 async function saveDiscord() {
   const token = document.getElementById('discord-token').value || undefined;
   const clientId = document.getElementById('discord-clientid').value;
-  const guildId = document.getElementById('discord-guild').value;
-  const channelId = document.getElementById('discord-channel').value;
+  const guildId = document.getElementById('discord-guild').value
+    || document.getElementById('discord-guild-manual').value.trim();
+  const channelId = document.getElementById('discord-channel').value
+    || document.getElementById('discord-channel-manual').value.trim();
 
   if (!clientId) return toast('Client ID requis', 'error');
-  if (!guildId) return toast('Sélectionnez un serveur', 'error');
-  if (!channelId) return toast('Sélectionnez un salon', 'error');
+  if (!guildId) return toast('Sélectionnez un serveur ou entrez l\'ID manuellement', 'error');
+  if (!channelId) return toast('Sélectionnez un salon ou entrez l\'ID manuellement', 'error');
 
   const body = { clientId, guildId, channelId };
   if (token) body.token = token;

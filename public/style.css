@@ -251,6 +251,24 @@ kbd {
 
 .hidden { display: none !important; }
 
+.select-row { display: flex; gap: 6px; }
+.select-row select { flex: 1; }
+
+.invite-box {
+  padding: 14px;
+  background: rgba(88, 101, 242, 0.08);
+  border: 1px solid rgba(88, 101, 242, 0.25);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  text-align: center;
+}
+
+.invite-box p { font-size: 14px; margin-bottom: 10px; }
+.invite-box small { display: block; margin-top: 8px; color: var(--text-dim); font-size: 12px; }
+
+.btn-discord { background: var(--discord); color: #fff; display: inline-block; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-weight: 600; font-size: 14px; }
+.btn-discord:hover { opacity: 0.9; text-decoration: none; }
+
 .search-form { margin-bottom: 16px; }
 .search-form .btn { margin-top: 12px; }
 

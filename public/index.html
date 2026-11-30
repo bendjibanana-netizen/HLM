@@ -45,17 +45,43 @@
           <input type="text" id="discord-clientid" placeholder="Ex: 123456789012345678">
           <small>Discord Developer Portal &rarr; General Information &rarr; Application ID</small>
         </div>
+        <div id="discord-invite-box" class="invite-box hidden">
+          <p>Le bot doit d'abord rejoindre votre serveur :</p>
+          <a id="discord-invite-link" class="btn btn-discord" href="#" target="_blank">Inviter le bot sur mon serveur</a>
+          <small>Après l'invitation, cliquez sur Rafraîchir ci-dessous.</small>
+        </div>
         <div class="form-row">
           <div class="form-group">
             <label>Serveur</label>
-            <select id="discord-guild"><option value="">-- Sélectionner --</option></select>
+            <div class="select-row">
+              <select id="discord-guild"><option value="">-- Sélectionner --</option></select>
+              <button class="btn btn-sm" onclick="refreshGuilds()" title="Rafraîchir la liste">&#x21bb;</button>
+            </div>
+            <div id="guild-hint" class="hidden">
+              <small>Pas dans la liste ? <a href="#" onclick="toggleManualIds(event)">Saisie manuelle</a></small>
+            </div>
           </div>
           <div class="form-group">
             <label>Salon</label>
-            <select id="discord-channel"><option value="">-- Sélectionner --</option></select>
+            <div class="select-row">
+              <select id="discord-channel"><option value="">-- Sélectionner --</option></select>
+            </div>
           </div>
         </div>
-        <button class="btn btn-primary" onclick="saveDiscord()">Enregistrer Discord</button>
+        <div id="manual-ids" class="hidden" style="margin-top:10px">
+          <div class="form-row">
+            <div class="form-group">
+              <label>ID Serveur (manuel)</label>
+              <input type="text" id="discord-guild-manual" placeholder="Clic droit serveur > Copier l'identifiant">
+            </div>
+            <div class="form-group">
+              <label>ID Salon (manuel)</label>
+              <input type="text" id="discord-channel-manual" placeholder="Clic droit salon > Copier l'identifiant">
+            </div>
+          </div>
+          <small>Activez le <strong>Mode développeur</strong> dans Discord &rarr; Paramètres &rarr; Avancés pour copier les IDs.</small>
+        </div>
+        <button class="btn btn-primary" onclick="saveDiscord()" style="margin-top:14px">Enregistrer Discord</button>
       </div>
     </section>
 
