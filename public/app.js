@@ -110,6 +110,12 @@ function until(iso) {
   return `dans ${Math.round(seconds / 60)} min`;
 }
 
+function searchLabel(search) {
+  const brands = search.brands.join(' / ');
+  if (brands && search.query) return `${brands} · ${search.query}`;
+  return brands || search.query;
+}
+
 function priceLabel(search) {
   const { priceMin: min, priceMax: max } = search;
   if (min !== null && max !== null) return `${formatNumber(min)} – ${formatNumber(max)} €`;
@@ -259,7 +265,7 @@ function searchRow(search) {
       h('span', { class: 'slider' })),
     h('div', { class: 'search-main' },
       h('div', { class: 'search-title' },
-        h('span', { text: search.query }),
+        h('span', { text: searchLabel(search) }),
         search.priority ? h('span', { class: 'tag priority', text: '★ Prioritaire' }) : null,
         search.enabled ? null : h('span', { class: 'tag paused', text: 'En pause' })),
       h('div', { class: 'search-meta' }, tags),
@@ -293,10 +299,10 @@ async function patchSearch(search, patch, control) {
       if (updated.priority && !state.config.discord.priorityChannelId) {
         toast('★ Prioritaire, mais aucun salon prioritaire n\'est choisi : les annonces iront dans le salon principal', 'warn', 6000);
       } else {
-        toast(updated.priority ? `★ « ${updated.query} » ira dans le salon prioritaire` : `« ${updated.query} » n'est plus prioritaire`);
+        toast(updated.priority ? `★ « ${searchLabel(updated)} » ira dans le salon prioritaire` : `« ${searchLabel(updated)} » n'est plus prioritaire`);
       }
     } else {
-      toast(updated.enabled ? `« ${updated.query} » activée` : `« ${updated.query} » mise en pause`);
+      toast(updated.enabled ? `« ${searchLabel(updated)} » activée` : `« ${searchLabel(updated)} » mise en pause`);
     }
   } catch (err) {
     toast(err.message, 'error', 6000);
@@ -306,7 +312,7 @@ async function patchSearch(search, patch, control) {
 }
 
 async function removeSearch(search, button) {
-  if (!window.confirm(`Supprimer la recherche « ${search.query} » ?`)) return;
+  if (!window.confirm(`Supprimer la recherche « ${searchLabel(search)} » ?`)) return;
   await withBusy(button, async () => {
     try {
       await api('DELETE', `/searches/${encodeURIComponent(search.id)}`);
@@ -339,6 +345,7 @@ function setFormError(message) {
 function openSearchDialog(search = null) {
   state.editingId = search ? search.id : null;
   $('search-dialog-title').textContent = search ? 'Modifier la recherche' : 'Nouvelle recherche';
+  $('f-brands').value = search ? search.brands.join(', ') : '';
   $('f-query').value = search?.query ?? '';
   $('f-price-min').value = search?.priceMin ?? '';
   $('f-price-max').value = search?.priceMax ?? '';
@@ -347,12 +354,14 @@ function openSearchDialog(search = null) {
     input.checked = Boolean(search?.conditions.includes(input.value));
   }
   $('f-exclude').value = search ? search.exclude.join(', ') : '';
-  $('f-strict').checked = Boolean(search?.strict);
+  $('f-strict').checked = search ? search.strict : true;
   $('f-priority').checked = Boolean(search?.priority);
-  for (const input of [$('f-query'), $('f-price-min'), $('f-price-max'), $('f-resale')]) input.classList.remove('invalid');
+  for (const input of [$('f-brands'), $('f-query'), $('f-price-min'), $('f-price-max'), $('f-resale')]) {
+    input.classList.remove('invalid');
+  }
   setFormError(null);
   $('search-dialog').showModal();
-  $('f-query').focus();
+  $('f-brands').focus();
 }
 
 // Returns the form values, or null after showing an error.
@@ -369,10 +378,13 @@ function readSearchForm() {
     }
   }
   const query = $('f-query').value.trim();
-  $('f-query').classList.toggle('invalid', !query);
-  if (!query) {
-    setFormError('Les mots-clés sont obligatoires');
-    $('f-query').focus();
+  const brands = $('f-brands').value.split(',').map((b) => b.trim()).filter(Boolean);
+  const missing = !query && !brands.length;
+  $('f-query').classList.toggle('invalid', missing);
+  $('f-brands').classList.toggle('invalid', missing);
+  if (missing) {
+    setFormError('Indiquez au moins une marque ou des mots-clés');
+    $('f-brands').focus();
     return null;
   }
   const min = $('f-price-min').value;
@@ -385,6 +397,7 @@ function readSearchForm() {
   const resale = $('f-resale').value;
   return {
     query,
+    brands,
     priceMin: min === '' ? null : Number(min),
     priceMax: max === '' ? null : Number(max),
     resalePrice: resale === '' ? null : Number(resale),
@@ -427,7 +440,7 @@ async function runPreview(search, button) {
     button.textContent = 'Recherche…';
     try {
       const data = await api('POST', '/preview', search);
-      showPreview(search.query, data);
+      showPreview(searchLabel(search), data);
     } catch (err) {
       toast(err.message, 'error', 7000);
     } finally {
@@ -717,6 +730,10 @@ function bindEvents() {
   $('btn-toggle').addEventListener('click', toggleBot);
   $('btn-new-search').addEventListener('click', () => openSearchDialog());
   $('search-form').addEventListener('submit', submitSearchForm);
+  $('search-form').addEventListener('input', (e) => {
+    e.target.classList?.remove('invalid');
+    setFormError(null);
+  });
   $('btn-form-preview').addEventListener('click', (e) => {
     const body = readSearchForm();
     if (body) runPreview(body, e.currentTarget);

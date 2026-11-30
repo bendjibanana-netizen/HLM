@@ -1,5 +1,5 @@
-import { CONDITIONS } from './constants.js';
-import { matchesSearch } from './matcher.js';
+import { matchesSearch, searchLabel } from './matcher.js';
+import { fetchListings } from './listings.js';
 import { createLogger, errorMessage } from './logger.js';
 
 const log = createLogger('Revente');
@@ -11,6 +11,11 @@ const PER_PAGE = 30;
 export const MIN_SAMPLE = 5;
 
 const round2 = (n) => Math.round(n * 100) / 100;
+
+// A listing price people actually use: whole euros, half euros under 10.
+export function recommendedPrice(median) {
+  return median >= 10 ? Math.round(median) : Math.max(0.5, Math.round(median * 2) / 2);
+}
 
 function quantile(sorted, q) {
   const pos = (sorted.length - 1) * q;
@@ -37,7 +42,7 @@ export function buildResale(item, search, { market = null, marketEnabled = true 
   if (!marketEnabled && manual === null) return null;
 
   const marketUsable = Boolean(market && market.count >= MIN_SAMPLE);
-  const target = manual ?? (marketUsable ? market.median : null);
+  const target = manual ?? (marketUsable ? recommendedPrice(market.median) : null);
   const cost = item.totalPrice ?? item.price;
 
   return {
@@ -59,7 +64,13 @@ export class ResaleEstimator {
   }
 
   cacheKey(client, search) {
-    return JSON.stringify([client.domain, search.query.toLowerCase(), search.conditions, search.exclude]);
+    return JSON.stringify([
+      client.domain,
+      search.query.toLowerCase(),
+      search.brands.map((b) => b.toLowerCase()),
+      search.conditions,
+      search.exclude,
+    ]);
   }
 
   async comparables(client, search) {
@@ -73,7 +84,7 @@ export class ResaleEstimator {
         this.cache.set(key, { items, expiresAt: Date.now() + CACHE_TTL_MS });
         return items;
       }, (err) => {
-        log.warn(`Comparaison indisponible pour « ${search.query} » : ${errorMessage(err)}`);
+        log.warn(`Comparaison indisponible pour « ${searchLabel(search)} » : ${errorMessage(err)}`);
         this.cache.set(key, { items: null, expiresAt: Date.now() + FAILURE_TTL_MS });
         return null;
       })
@@ -83,20 +94,15 @@ export class ResaleEstimator {
   }
 
   async load(client, search) {
-    // Same keywords (all of them), conditions and exclusions as the search, without its price limits.
+    // Same brands, keywords (all of them), conditions and exclusions as the search, without its price limits.
     const similar = { ...search, priceMin: null, priceMax: null, strict: true };
     const found = new Map();
     for (let page = 1; page <= PAGES; page++) {
-      const { items } = await client.search({
-        query: search.query,
-        conditionIds: search.conditions.map((key) => CONDITIONS[key].id),
-        perPage: PER_PAGE,
-        page,
-      });
+      const { items, morePages } = await fetchListings(client, search, { withPrices: false, page, perPage: PER_PAGE });
       for (const item of items) {
         if (item.price !== null && matchesSearch(item, similar)) found.set(item.id, { id: item.id, price: item.price });
       }
-      if (items.length < PER_PAGE) break;
+      if (!morePages) break;
     }
     return [...found.values()];
   }

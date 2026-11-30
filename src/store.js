@@ -147,7 +147,8 @@ export function missingDiscordSetup(cfg) {
 
 const MAX_QUERY_LENGTH = 120;
 const MAX_PRICE = 1_000_000;
-const CRITERIA_FIELDS = ['query', 'priceMin', 'priceMax', 'conditions', 'exclude', 'strict'];
+const CRITERIA_FIELDS = ['query', 'brands', 'priceMin', 'priceMax', 'conditions', 'exclude', 'strict'];
+const MAX_BRANDS = 5;
 
 function parsePrice(value, label) {
   if (value === undefined || value === null || value === '') return null;
@@ -166,6 +167,21 @@ function parseWords(value) {
   return [...new Set(words)].slice(0, 30);
 }
 
+function parseBrands(value) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const seen = new Set();
+  const brands = [];
+  for (const raw of list) {
+    const brand = String(raw).trim().replace(/\s+/g, ' ');
+    if (!brand || seen.has(brand.toLowerCase())) continue;
+    if (brand.length > 40) throw new ValidationError(`Nom de marque trop long : « ${brand.slice(0, 40)}… »`);
+    seen.add(brand.toLowerCase());
+    brands.push(brand);
+  }
+  if (brands.length > MAX_BRANDS) throw new ValidationError(`${MAX_BRANDS} marques maximum par recherche`);
+  return brands;
+}
+
 function parseConditions(value, legacyValue) {
   let list = Array.isArray(value) ? value : [];
   if (!Array.isArray(value) && typeof legacyValue === 'string' && legacyValue) list = [legacyValue];
@@ -176,7 +192,8 @@ function parseConditions(value, legacyValue) {
 export function parseSearch(input) {
   const src = isObject(input) ? input : {};
   const query = String(src.query ?? '').trim().replace(/\s+/g, ' ');
-  if (!query) throw new ValidationError('Les mots-clés sont obligatoires');
+  const brands = parseBrands(src.brands);
+  if (!query && !brands.length) throw new ValidationError('Indiquez au moins une marque ou des mots-clés');
   if (query.length > MAX_QUERY_LENGTH) {
     throw new ValidationError(`Mots-clés trop longs (${MAX_QUERY_LENGTH} caractères maximum)`);
   }
@@ -189,6 +206,7 @@ export function parseSearch(input) {
   if (resalePrice === 0) throw new ValidationError('Le prix de revente visé doit être supérieur à 0');
   return {
     query,
+    brands,
     priceMin,
     priceMax,
     resalePrice,

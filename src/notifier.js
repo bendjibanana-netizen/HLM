@@ -3,6 +3,7 @@ import {
   ActivityType, PermissionFlagsBits, ChannelType,
 } from 'discord.js';
 import { createLogger, errorMessage } from './logger.js';
+import { searchLabel, searchTexts } from './matcher.js';
 
 const log = createLogger('Discord');
 
@@ -45,35 +46,36 @@ function signed(amount, format) {
   return `${amount >= 0 ? '+' : '−'}${format(Math.abs(amount))}`;
 }
 
-function resaleFields(resale, currency) {
-  if (!resale) return [];
+function marketComparison(vsMarket) {
+  const percent = Math.round(vsMarket * 100);
+  if (percent < 0) return `${-percent} % moins cher que le marché`;
+  if (percent > 0) return `${percent} % plus cher que le marché`;
+  return 'au prix du marché';
+}
+
+// Text block shown at the top of the embed, right under the listing title.
+export function resaleDescription(resale, currency) {
+  if (!resale) return null;
   const money = (n) => formatPrice(n, currency);
   const { market } = resale;
+  const lines = [];
 
-  let value;
-  if (resale.source === 'manual') {
-    value = money(resale.target);
-    if (resale.marketUsable) value += `\nMarché ≈ ${money(market.median)} (${market.count} annonces)`;
-  } else if (resale.source === 'market') {
-    value = `≈ ${money(market.median)}\n${market.count} annonces similaires · ${money(market.low)} – ${money(market.high)}`;
+  if (resale.target !== null) {
+    const origin = resale.source === 'manual' ? ' *(votre prix visé)*' : '';
+    lines.push(`**Prix de revente conseillé : ${money(resale.target)}**${origin}`);
+    if (resale.margin !== null) lines.push(`Marge estimée : **${signed(resale.margin, money)}** (hors frais de port)`);
   } else if (market === null) {
-    value = 'Comparaison indisponible';
-  } else if (market) {
-    value = `Pas assez d'annonces similaires (${market.count})`;
+    lines.push('**Prix de revente conseillé :** comparaison indisponible pour le moment');
   } else {
-    return [];
+    lines.push(`**Prix de revente conseillé :** pas assez d'annonces similaires pour estimer (${market.count})`);
   }
 
-  const fields = [{ name: resale.source === 'manual' ? 'Revente visée' : 'Revente estimée', value, inline: true }];
-  if (resale.margin !== null) {
-    let margin = signed(resale.margin, money);
-    if (resale.vsMarket !== null) {
-      const percent = Math.round(resale.vsMarket * 100);
-      margin += percent === 0 ? '\nPrix au niveau du marché' : `\nPrix ${signed(percent, String)} % vs marché`;
-    }
-    fields.push({ name: 'Marge (hors port)', value: margin, inline: true });
+  if (resale.marketUsable) {
+    let line = `Marché : ${market.count} annonces similaires entre ${money(market.low)} et ${money(market.high)}`;
+    if (resale.vsMarket !== null) line += ` · cet article est ${marketComparison(resale.vsMarket)}`;
+    lines.push(line);
   }
-  return fields;
+  return lines.join('\n');
 }
 
 export function compareUrl(domain, query) {
@@ -84,7 +86,7 @@ export function buildItemMessage(item, search, { domain, ping, resale = null }) 
   const priority = search.priority === true;
   const main = new EmbedBuilder()
     .setColor(priority ? COLOR_PRIORITY : COLOR_DEFAULT)
-    .setAuthor({ name: truncate(`${priority ? '★ PRIORITAIRE · ' : ''}${search.query}`, 256) })
+    .setAuthor({ name: truncate(`${priority ? '★ PRIORITAIRE · ' : ''}${searchLabel(search)}`, 256) })
     .setTitle(truncate(item.title, 256))
     .setURL(item.url)
     .setFooter({ text: `Vinted · ${domain.replace(/^www\./, '')}` })
@@ -97,7 +99,6 @@ export function buildItemMessage(item, search, { domain, ping, resale = null }) 
   if (item.totalPrice !== null && item.price !== null && item.totalPrice > item.price) {
     fields.push({ name: 'Total acheteur', value: formatPrice(item.totalPrice, item.currency), inline: true });
   }
-  fields.push(...resaleFields(resale, item.currency));
   if (item.brand) fields.push({ name: 'Marque', value: truncate(item.brand, 1024), inline: true });
   if (item.size) fields.push({ name: 'Taille', value: truncate(item.size, 1024), inline: true });
   if (item.condition) fields.push({ name: 'État', value: truncate(item.condition, 1024), inline: true });
@@ -110,6 +111,8 @@ export function buildItemMessage(item, search, { domain, ping, resale = null }) 
     fields.push({ name: 'Vendeur', value: item.seller.url ? `[${name}](${item.seller.url})` : name, inline: true });
   }
   if (fields.length) main.addFields(fields);
+  const description = resaleDescription(resale, item.currency);
+  if (description) main.setDescription(truncate(description, 4096));
 
   const photos = item.photos.slice(0, MAX_GALLERY);
   if (photos.length) main.setImage(photos[0]);
@@ -118,7 +121,7 @@ export function buildItemMessage(item, search, { domain, ping, resale = null }) 
 
   const buttons = [
     new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Voir sur Vinted').setURL(item.url),
-    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Comparer les prix').setURL(compareUrl(domain, search.query)),
+    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Comparer les prix').setURL(compareUrl(domain, searchTexts(search)[0])),
   ];
   if (item.seller.url) {
     buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Profil du vendeur').setURL(item.seller.url));

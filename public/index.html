@@ -143,10 +143,17 @@
         <button class="btn btn-icon" type="button" data-close aria-label="Fermer">✕</button>
       </div>
       <div class="dialog-body">
-        <div class="field">
-          <label for="f-query">Mots-clés</label>
-          <input id="f-query" type="text" maxlength="120" placeholder="Ex : Nike Air Max 90" required>
+        <div class="field-row">
+          <div class="field">
+            <label for="f-brands">Marque(s) <span class="muted">— facultatif</span></label>
+            <input id="f-brands" type="text" maxlength="200" list="brand-suggestions" autocomplete="off" placeholder="Ex : Zara">
+          </div>
+          <div class="field">
+            <label for="f-query">Mots-clés</label>
+            <input id="f-query" type="text" maxlength="120" placeholder="Ex : Doudoune">
+          </div>
         </div>
+        <small class="muted">Marque + mots-clés = uniquement cette marque (ex : Zara + Doudoune → seulement les doudounes Zara). Plusieurs marques : séparez-les par des virgules.</small>
         <div class="field-row">
           <div class="field">
             <label for="f-price-min">Prix min (€)</label>
@@ -172,7 +179,7 @@
         </div>
         <label class="check">
           <input id="f-strict" type="checkbox">
-          <span>Tous les mots-clés doivent figurer dans le titre ou la marque</span>
+          <span>Tous les mots-clés doivent figurer dans le titre <span class="muted">(recommandé : écarte les annonces hors sujet)</span></span>
         </label>
         <label class="check">
           <input id="f-priority" type="checkbox">
@@ -200,6 +207,71 @@
       <div id="preview-grid" class="preview-grid"></div>
     </div>
   </dialog>
+
+  <datalist id="brand-suggestions">
+    <option value="Zara"></option>
+    <option value="H&amp;M"></option>
+    <option value="Mango"></option>
+    <option value="Nike"></option>
+    <option value="Adidas"></option>
+    <option value="Jordan"></option>
+    <option value="New Balance"></option>
+    <option value="Puma"></option>
+    <option value="Converse"></option>
+    <option value="Vans"></option>
+    <option value="Asics"></option>
+    <option value="Salomon"></option>
+    <option value="The North Face"></option>
+    <option value="Patagonia"></option>
+    <option value="Arc&#x27;teryx"></option>
+    <option value="Columbia"></option>
+    <option value="Napapijri"></option>
+    <option value="Moncler"></option>
+    <option value="Canada Goose"></option>
+    <option value="Stone Island"></option>
+    <option value="Carhartt"></option>
+    <option value="Stüssy"></option>
+    <option value="Supreme"></option>
+    <option value="Ralph Lauren"></option>
+    <option value="Lacoste"></option>
+    <option value="Tommy Hilfiger"></option>
+    <option value="Calvin Klein"></option>
+    <option value="Levi&#x27;s"></option>
+    <option value="Diesel"></option>
+    <option value="Guess"></option>
+    <option value="Boss"></option>
+    <option value="Burberry"></option>
+    <option value="Gucci"></option>
+    <option value="Louis Vuitton"></option>
+    <option value="Prada"></option>
+    <option value="Balenciaga"></option>
+    <option value="Dior"></option>
+    <option value="Chanel"></option>
+    <option value="Hermès"></option>
+    <option value="Saint Laurent"></option>
+    <option value="Celine"></option>
+    <option value="Jacquemus"></option>
+    <option value="Sandro"></option>
+    <option value="Maje"></option>
+    <option value="Ba&amp;sh"></option>
+    <option value="Sézane"></option>
+    <option value="Des Petits Hauts"></option>
+    <option value="Comptoir des Cotonniers"></option>
+    <option value="Massimo Dutti"></option>
+    <option value="Pull&amp;Bear"></option>
+    <option value="Bershka"></option>
+    <option value="Stradivarius"></option>
+    <option value="Uniqlo"></option>
+    <option value="Lululemon"></option>
+    <option value="Timberland"></option>
+    <option value="Dr. Martens"></option>
+    <option value="Petit Bateau"></option>
+    <option value="Jacadi"></option>
+    <option value="Bonpoint"></option>
+    <option value="Cyrillus"></option>
+    <option value="Kiabi"></option>
+    <option value="Shein"></option>
+  </datalist>
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 

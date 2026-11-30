@@ -7,7 +7,8 @@ import {
 import { ValidationError, isSnowflake, cleanToken } from './store.js';
 import { UserError } from './service.js';
 import { VintedClient } from './vinted.js';
-import { matchesSearch } from './matcher.js';
+import { matchesSearch, searchLabel, searchTexts } from './matcher.js';
+import { fetchListings } from './listings.js';
 import { ResaleEstimator, MIN_SAMPLE } from './pricing.js';
 import { createLogger, errorMessage, logEvents, recentLogs } from './logger.js';
 
@@ -244,14 +245,14 @@ export function createServer({ store, service, port, host }) {
 
   app.post('/api/searches', (req, res) => {
     const search = store.createSearch(req.body);
-    log.info(`Recherche ajoutée : « ${search.query} »${search.priority ? ' (prioritaire)' : ''}`);
+    log.info(`Recherche ajoutée : « ${searchLabel(search)} »${search.priority ? ' (prioritaire)' : ''}`);
     res.status(201).json(search);
   });
 
   app.put('/api/searches/:id', (req, res) => {
     const search = store.updateSearch(req.params.id, req.body);
     if (!search) throw new HttpError(404, 'Recherche introuvable');
-    log.info(`Recherche modifiée : « ${search.query} »`);
+    log.info(`Recherche modifiée : « ${searchLabel(search)} »`);
     res.json(search);
   });
 
@@ -263,15 +264,15 @@ export function createServer({ store, service, port, host }) {
     if (!Object.keys(patch).length) throw new ValidationError('Aucune modification');
     const search = store.updateSearch(req.params.id, patch);
     if (!search) throw new HttpError(404, 'Recherche introuvable');
-    if ('priority' in patch) log.info(`« ${search.query} » ${search.priority ? 'est maintenant prioritaire' : "n'est plus prioritaire"}`);
-    if ('enabled' in patch) log.info(`« ${search.query} » ${search.enabled ? 'activée' : 'mise en pause'}`);
+    if ('priority' in patch) log.info(`« ${searchLabel(search)} » ${search.priority ? 'est maintenant prioritaire' : "n'est plus prioritaire"}`);
+    if ('enabled' in patch) log.info(`« ${searchLabel(search)} » ${search.enabled ? 'activée' : 'mise en pause'}`);
     res.json(search);
   });
 
   app.delete('/api/searches/:id', (req, res) => {
     const removed = store.deleteSearch(req.params.id);
     if (!removed) throw new HttpError(404, 'Recherche introuvable');
-    log.info(`Recherche supprimée : « ${removed.query} »`);
+    log.info(`Recherche supprimée : « ${searchLabel(removed)} »`);
     res.status(204).end();
   });
 
@@ -281,12 +282,7 @@ export function createServer({ store, service, port, host }) {
     const client = previewClient(domain);
     let result;
     try {
-      result = await client.search({
-        query: search.query,
-        priceMin: search.priceMin,
-        priceMax: search.priceMax,
-        conditionIds: search.conditions.map((key) => CONDITIONS[key].id),
-      });
+      result = await fetchListings(client, search);
     } catch (err) {
       throw new HttpError(502, errorMessage(err));
     }
@@ -302,7 +298,7 @@ export function createServer({ store, service, port, host }) {
         target: search.resalePrice,
         market: market ?? null,
         minSample: MIN_SAMPLE,
-        compareUrl: client.catalogUrl(search.query),
+        compareUrl: client.catalogUrl(searchTexts(search)[0]),
       },
     });
   }));

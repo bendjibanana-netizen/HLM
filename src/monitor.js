@@ -1,6 +1,6 @@
-import { CONDITIONS } from './constants.js';
 import { VintedClient } from './vinted.js';
-import { matchesSearch, compareChronological } from './matcher.js';
+import { matchesSearch, compareChronological, searchLabel } from './matcher.js';
+import { fetchListings } from './listings.js';
 import { ResaleEstimator } from './pricing.js';
 import { createLogger, errorMessage } from './logger.js';
 
@@ -108,16 +108,11 @@ export class Monitor {
     const stat = this.statFor(search.id);
     let result;
     try {
-      result = await this.vinted().search({
-        query: search.query,
-        priceMin: search.priceMin,
-        priceMax: search.priceMax,
-        conditionIds: search.conditions.map((key) => CONDITIONS[key].id),
-      });
+      result = await fetchListings(this.vinted(), search);
     } catch (err) {
       stat.lastScanAt = new Date().toISOString();
       stat.lastError = errorMessage(err);
-      log.warn(`« ${search.query} » : ${stat.lastError}`);
+      log.warn(`« ${searchLabel(search)} » : ${stat.lastError}`);
       return PAUSE_CODES.has(err?.code) ? 'pause' : 'error';
     }
 
@@ -128,11 +123,8 @@ export class Monitor {
     // The search may have been edited, disabled or deleted during the request.
     const current = this.store.getSearch(search.id);
     if (!current || !current.enabled || !this.running) return 'skipped';
-    if (JSON.stringify(current.conditions) !== JSON.stringify(search.conditions)
-      || current.query !== search.query || current.priceMin !== search.priceMin
-      || current.priceMax !== search.priceMax) {
-      return 'skipped';
-    }
+    if (!this.store.sameCriteria(current, search)) return 'skipped';
+    const label = searchLabel(current);
 
     const matching = result.items.filter((item) => matchesSearch(item, current));
     stat.matches = matching.length;
@@ -140,7 +132,7 @@ export class Monitor {
     if (!current.warmedUp) {
       this.store.markSeen(result.items.map((item) => item.id));
       this.store.markWarmedUp(current.id);
-      log.info(`« ${current.query} » prête : ${result.items.length} annonces déjà en ligne ignorées, seules les nouvelles seront envoyées`);
+      log.info(`« ${label} » prête : ${result.items.length} annonces déjà en ligne ignorées, seules les nouvelles seront envoyées`);
       return 'ok';
     }
 
@@ -149,7 +141,7 @@ export class Monitor {
       const skipped = fresh.slice(0, fresh.length - MAX_POSTS_PER_SEARCH);
       this.store.markSeen(skipped.map((item) => item.id));
       fresh = fresh.slice(-MAX_POSTS_PER_SEARCH);
-      log.warn(`« ${current.query} » : ${skipped.length} annonces plus anciennes ignorées (maximum ${MAX_POSTS_PER_SEARCH} par scan)`);
+      log.warn(`« ${label} » : ${skipped.length} annonces plus anciennes ignorées (maximum ${MAX_POSTS_PER_SEARCH} par scan)`);
     }
 
     const { resaleEstimate } = this.store.getConfig().vinted;
@@ -180,7 +172,7 @@ export class Monitor {
 
     if (sent) {
       const where = current.priority ? ' dans le salon prioritaire' : '';
-      log.success(`« ${current.query} » : ${sent} nouvelle${sent > 1 ? 's' : ''} annonce${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''}${where}`);
+      log.success(`« ${label} » : ${sent} nouvelle${sent > 1 ? 's' : ''} annonce${sent > 1 ? 's' : ''} envoyée${sent > 1 ? 's' : ''}${where}`);
     }
     return 'ok';
   }
