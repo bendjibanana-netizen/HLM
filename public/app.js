@@ -1,367 +1,721 @@
-let botRunning = false;
+'use strict';
 
-document.addEventListener('DOMContentLoaded', () => {
-  loadStatus();
-  loadConfig();
-  loadSearches();
-  connectLogs();
+const $ = (id) => document.getElementById(id);
 
-  document.getElementById('btn-power').addEventListener('click', toggleBot);
-  document.getElementById('discord-guild').addEventListener('change', onGuildChange);
+const state = {
+  config: null,
+  searches: [],
+  conditions: {},
+  domains: [],
+  limits: { intervalMin: 15, intervalMax: 3600 },
+  status: null,
+  online: true,
+  toggleBusy: false,
+  editingId: null,
+  logBoot: null,
+  lastLogId: 0,
+};
 
-  setInterval(loadStatus, 5000);
-});
+// ---------- Helpers ----------
 
-async function api(path, options = {}) {
-  const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-    ...(options.body && { body: JSON.stringify(options.body) }),
-  });
-  return res.json();
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key === 'text') el.textContent = value;
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (typeof value === 'boolean') el[key] = value;
+    else el.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
 }
 
-// --- Status ---
+async function api(method, path, body) {
+  const init = { method, headers: {} };
+  if (method !== 'GET') init.headers['X-HLM-Request'] = '1';
+  if (body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(`/api${path}`, init);
+  } catch {
+    throw new Error('Le programme HLM ne répond pas : la fenêtre du bot est-elle toujours ouverte ?');
+  }
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
+  return data;
+}
 
-async function loadStatus() {
-  const s = await api('/status');
-  botRunning = s.bot;
+function toast(message, type = 'success', duration = 3500) {
+  const el = h('div', { class: `toast ${type}`, text: message });
+  const container = $('toasts');
+  container.append(el);
+  while (container.childElementCount > 4) container.firstElementChild.remove();
+  setTimeout(() => el.remove(), duration);
+}
 
-  const btn = document.getElementById('btn-power');
-  btn.classList.toggle('running', s.bot);
-  btn.title = s.bot ? 'Arrêter le bot' : 'Démarrer le bot';
-
-  setBadge('badge-discord', s.discordConfigured);
-  setBadge('badge-vinted', s.vintedConfigured);
-
-  document.getElementById('search-count').textContent = `${s.searchCount} active${s.searchCount > 1 ? 's' : ''}`;
-
-  if (s.vintedUser) {
-    showVintedUser(s.vintedUser);
+async function withBusy(button, task) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await task();
+  } finally {
+    button.disabled = false;
   }
 }
 
-function setBadge(id, ok) {
-  const el = document.getElementById(id);
-  el.classList.toggle('ok', ok);
-  el.classList.toggle('err', !ok);
+const isHttpsUrl = (value) => typeof value === 'string' && value.startsWith('https://');
+
+function formatNumber(value) {
+  return Number(value).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
 }
 
-// --- Discord Config ---
-
-async function loadConfig() {
-  const c = await api('/config');
-
-  if (c.discord.tokenSet) {
-    document.getElementById('discord-token').placeholder = c.discord.token;
-  }
-  document.getElementById('discord-clientid').value = c.discord.clientId;
-  document.getElementById('vinted-message').value = c.vinted.autoMessage;
-  document.getElementById('vinted-interval').value = c.vinted.intervalSeconds;
-
-  if (c.discord.tokenSet) {
-    updateInviteLink();
-    loadGuilds(c.discord.guildId, c.discord.channelId, c.discord.priorityChannelId);
-  }
-
-  if (c.discord.tokenSet && c.discord.clientId && c.discord.guildId && c.discord.channelId) {
-    document.getElementById('discord-status').textContent = 'Configuré';
-    document.getElementById('discord-status').classList.add('ok');
-  }
-
-  if (c.vinted.cookieSet) {
-    document.getElementById('vinted-status').textContent = 'Connecté';
-    document.getElementById('vinted-status').classList.add('ok');
-    document.getElementById('vinted-cookie').placeholder = 'Cookie déjà enregistré (collez-en un nouveau pour remplacer)';
+function formatMoney(amount, currency = 'EUR') {
+  if (amount === null || amount === undefined) return '';
+  try {
+    return new Intl.NumberFormat('fr-FR', { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${formatNumber(amount)} ${currency}`;
   }
 }
 
-async function testDiscord() {
-  const token = document.getElementById('discord-token').value;
-  if (!token) return toast('Entrez un token', 'error');
+function plural(count, word) {
+  return `${count} ${word}${count > 1 ? 's' : ''}`;
+}
 
-  const r = await api('/test-discord', { method: 'POST', body: { token } });
-  if (r.ok) {
-    toast(`Bot connecté : ${r.user.username}`);
-    await api('/config/discord', { method: 'POST', body: { token } });
-    updateInviteLink();
-    loadGuilds();
-  } else {
-    toast(r.message, 'error');
+function ago(iso) {
+  if (!iso) return '—';
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (seconds < 5) return "à l'instant";
+  if (seconds < 60) return `il y a ${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `il y a ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `il y a ${hours} h`;
+  return new Date(iso).toLocaleDateString('fr-FR');
+}
+
+function until(iso) {
+  const seconds = Math.round((Date.parse(iso) - Date.now()) / 1000);
+  if (seconds <= 1) return 'imminent';
+  if (seconds < 60) return `dans ${seconds} s`;
+  return `dans ${Math.round(seconds / 60)} min`;
+}
+
+function priceLabel(search) {
+  const { priceMin: min, priceMax: max } = search;
+  if (min !== null && max !== null) return `${formatNumber(min)} – ${formatNumber(max)} €`;
+  if (max !== null) return `≤ ${formatNumber(max)} €`;
+  if (min !== null) return `≥ ${formatNumber(min)} €`;
+  return 'Tous les prix';
+}
+
+// ---------- Banner & status ----------
+
+function renderBanner() {
+  const banner = $('banner');
+  const status = state.status;
+  let kind = null;
+  let message = '';
+  if (status?.state === 'stopped' && status.lastError) {
+    kind = 'error';
+    message = `Le bot n'a pas pu démarrer : ${status.lastError}`;
+  } else if (state.config && !(state.config.discord.tokenSet && state.config.discord.channelId)) {
+    kind = 'info';
+    message = 'Pour commencer : collez le token de votre bot Discord, choisissez un serveur et un salon, enregistrez, puis cliquez sur Démarrer.';
+  } else if (!state.searches.length) {
+    kind = 'info';
+    message = 'Ajoutez votre première recherche avec le bouton « + Nouvelle recherche ».';
   }
+  banner.className = kind ? `banner ${kind}` : 'banner hidden';
+  banner.textContent = message;
 }
 
-function updateInviteLink() {
-  const clientId = document.getElementById('discord-clientid').value;
-  const box = document.getElementById('discord-invite-box');
-  const link = document.getElementById('discord-invite-link');
-  if (clientId) {
-    const url = `https://discord.com/api/oauth2/authorize?client_id=${clientId}&permissions=2147534848&scope=bot%20applications.commands`;
-    link.href = url;
-    box.classList.remove('hidden');
+async function refreshStatus() {
+  try {
+    state.status = await api('GET', '/status');
+    state.online = true;
+  } catch {
+    state.online = false;
   }
+  renderStatus();
 }
 
-async function refreshGuilds() {
-  toast('Rafraîchissement...');
-  await loadGuilds();
-}
+function renderStatus() {
+  const pill = $('bot-pill');
+  const label = $('bot-pill-text');
+  const button = $('btn-toggle');
+  const status = state.status;
 
-async function loadGuilds(savedGuildId, savedChannelId, savedPriorityChannelId) {
-  const guilds = await api('/discord/guilds');
-  const sel = document.getElementById('discord-guild');
-  sel.innerHTML = '<option value="">-- Sélectionner --</option>';
-  for (const g of guilds) {
-    const opt = document.createElement('option');
-    opt.value = g.id;
-    opt.textContent = g.name;
-    if (g.id === savedGuildId) opt.selected = true;
-    sel.appendChild(opt);
-  }
+  $('stat-active').textContent = state.searches.filter((s) => s.enabled).length;
 
-  const hint = document.getElementById('guild-hint');
-  if (guilds.length === 0) {
-    hint.classList.remove('hidden');
-  } else {
-    hint.classList.add('hidden');
-  }
-
-  if (savedGuildId) {
-    loadChannels(savedGuildId, savedChannelId, savedPriorityChannelId);
-  }
-}
-
-function toggleManualIds(e) {
-  e.preventDefault();
-  document.getElementById('manual-ids').classList.toggle('hidden');
-}
-
-async function onGuildChange() {
-  const guildId = document.getElementById('discord-guild').value;
-  if (guildId) loadChannels(guildId);
-}
-
-async function loadChannels(guildId, savedChannelId, savedPriorityChannelId) {
-  const channels = await api(`/discord/channels/${guildId}`);
-
-  const sel = document.getElementById('discord-channel');
-  sel.innerHTML = '<option value="">-- Sélectionner --</option>';
-
-  const psel = document.getElementById('discord-priority-channel');
-  psel.innerHTML = '<option value="">-- Aucun --</option>';
-
-  for (const c of channels) {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = `# ${c.name}`;
-    if (c.id === savedChannelId) opt.selected = true;
-    sel.appendChild(opt);
-
-    const popt = document.createElement('option');
-    popt.value = c.id;
-    popt.textContent = `# ${c.name}`;
-    if (c.id === savedPriorityChannelId) popt.selected = true;
-    psel.appendChild(popt);
-  }
-}
-
-async function saveDiscord() {
-  const token = document.getElementById('discord-token').value || undefined;
-  const clientId = document.getElementById('discord-clientid').value;
-  const guildId = document.getElementById('discord-guild').value
-    || document.getElementById('discord-guild-manual').value.trim();
-  const channelId = document.getElementById('discord-channel').value
-    || document.getElementById('discord-channel-manual').value.trim();
-
-  if (!clientId) return toast('Client ID requis', 'error');
-  if (!guildId) return toast('Sélectionnez un serveur ou entrez l\'ID manuellement', 'error');
-  if (!channelId) return toast('Sélectionnez un salon ou entrez l\'ID manuellement', 'error');
-
-  const priorityChannelId = document.getElementById('discord-priority-channel').value;
-  const body = { clientId, guildId, channelId, priorityChannelId };
-  if (token) body.token = token;
-
-  await api('/config/discord', { method: 'POST', body });
-  toast('Discord enregistré');
-  loadStatus();
-  loadConfig();
-}
-
-// --- Vinted Config ---
-
-async function testVinted() {
-  const cookie = document.getElementById('vinted-cookie').value;
-  if (!cookie) return toast('Collez vos cookies', 'error');
-
-  toast('Test en cours...');
-  const r = await api('/test-vinted', { method: 'POST', body: { cookie } });
-
-  if (r.ok && r.authenticated) {
-    toast(`Connecté : ${r.user.login}`);
-    showVintedUser(r.user);
-    document.getElementById('vinted-status').textContent = 'Connecté';
-    document.getElementById('vinted-status').classList.add('ok');
-  } else if (r.ok && r.searchWorks) {
-    toast(r.message, 'success');
-    document.getElementById('vinted-status').textContent = 'Recherche OK';
-    document.getElementById('vinted-status').classList.add('ok');
-  } else {
-    toast(r.message || 'Connexion échouée', 'error');
-  }
-}
-
-function showVintedUser(user) {
-  const el = document.getElementById('vinted-user-info');
-  el.classList.remove('hidden');
-  el.innerHTML = `
-    ${user.photo ? `<img src="${user.photo}" alt="">` : ''}
-    <span>Connecté en tant que <strong>${user.login}</strong></span>
-  `;
-}
-
-async function saveVinted() {
-  const cookie = document.getElementById('vinted-cookie').value || undefined;
-  const autoMessage = document.getElementById('vinted-message').value;
-  const intervalSeconds = parseInt(document.getElementById('vinted-interval').value) || 30;
-
-  const body = { autoMessage, intervalSeconds };
-  if (cookie) body.cookie = cookie;
-
-  await api('/config/vinted', { method: 'POST', body });
-  toast('Vinted enregistré');
-  loadStatus();
-}
-
-// --- Searches ---
-
-async function loadSearches() {
-  const searches = await api('/searches');
-  const list = document.getElementById('search-list');
-
-  if (!searches.length) {
-    list.innerHTML = '<p style="color:var(--text-dim);font-size:13px;text-align:center;padding:20px;">Aucune recherche. Ajoutez-en une ci-dessus.</p>';
+  if (!state.online || !status) {
+    pill.dataset.state = 'offline';
+    label.textContent = 'Hors ligne';
+    button.disabled = true;
     return;
   }
 
-  const etatLabels = {
-    neuf_etiquette: 'Neuf avec étiquette',
-    neuf: 'Neuf sans étiquette',
-    tres_bon: 'Très bon état',
-    bon: 'Bon état',
-    satisfaisant: 'Satisfaisant',
-  };
+  const labels = { stopped: 'Arrêté', starting: 'Démarrage…', running: 'Actif', stopping: 'Arrêt…' };
+  const running = status.state === 'running';
+  pill.dataset.state = status.state;
+  label.textContent = labels[status.state] ?? status.state;
+  button.textContent = running ? 'Arrêter' : 'Démarrer';
+  button.className = `btn ${running ? 'btn-stop' : 'btn-primary'}`;
+  button.disabled = state.toggleBusy || status.state === 'starting' || status.state === 'stopping';
 
-  list.innerHTML = searches.map(s => `
-    <div class="search-item">
-      <div class="search-item-info">
-        <strong>${esc(s.query)}</strong>${s.priority ? '<span class="priority-badge">PRIORITAIRE</span>' : ''}
-        <span>${s.priceMax} € max</span>
-        <span>${s.condition ? etatLabels[s.condition] || s.condition : 'Tous états'}</span>
-      </div>
-      <div class="search-item-actions">
-        <button class="btn btn-sm ${s.priority ? 'btn-priority-active' : 'btn-priority'}" onclick="togglePriority('${s.id}', ${!s.priority})" title="${s.priority ? 'Retirer des prioritaires' : 'Marquer comme prioritaire'}">&#9733;</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteSearch('${s.id}')">Supprimer</button>
-      </div>
-    </div>
-  `).join('');
+  const monitor = status.monitor;
+  $('stat-posted').textContent = monitor ? monitor.posted : 0;
+  $('stat-last').textContent = monitor?.lastCycleAt ? ago(monitor.lastCycleAt) : '—';
+  $('stat-next').textContent = monitor?.nextCycleAt ? until(monitor.nextCycleAt) : running ? 'en cours' : '—';
+
+  updateSearchStats();
+  renderBanner();
 }
-
-async function addSearch() {
-  const query = document.getElementById('search-query').value.trim();
-  const priceMax = parseFloat(document.getElementById('search-price').value);
-  const condition = document.getElementById('search-condition').value;
-  const priority = document.getElementById('search-priority').checked;
-
-  if (!query) return toast('Entrez un titre', 'error');
-  if (!priceMax || priceMax <= 0) return toast('Entrez un prix max', 'error');
-
-  await api('/searches', { method: 'POST', body: { query, priceMax, condition, priority } });
-  document.getElementById('search-query').value = '';
-  document.getElementById('search-price').value = '';
-  document.getElementById('search-condition').value = '';
-  document.getElementById('search-priority').checked = false;
-  toast('Recherche ajoutée');
-  loadSearches();
-  loadStatus();
-}
-
-async function togglePriority(id, priority) {
-  await api(`/searches/${id}`, { method: 'PATCH', body: { priority } });
-  toast(priority ? 'Recherche marquée prioritaire' : 'Recherche retirée des prioritaires');
-  loadSearches();
-}
-
-async function deleteSearch(id) {
-  await api(`/searches/${id}`, { method: 'DELETE' });
-  toast('Recherche supprimée');
-  loadSearches();
-  loadStatus();
-}
-
-// --- Bot Control ---
 
 async function toggleBot() {
-  const btn = document.getElementById('btn-power');
-  btn.disabled = true;
-
-  if (botRunning) {
-    const r = await api('/bot/stop', { method: 'POST' });
-    toast(r.ok ? 'Bot arrêté' : r.message, r.ok ? 'success' : 'error');
-  } else {
-    const r = await api('/bot/start', { method: 'POST' });
-    toast(r.ok ? 'Bot démarré !' : r.message, r.ok ? 'success' : 'error');
+  const running = state.status?.state === 'running';
+  state.toggleBusy = true;
+  if (state.status) state.status = { ...state.status, state: running ? 'stopping' : 'starting' };
+  renderStatus();
+  try {
+    state.status = await api('POST', running ? '/bot/stop' : '/bot/start');
+    toast(running ? 'Bot arrêté' : 'Bot démarré : surveillance en cours');
+  } catch (err) {
+    toast(err.message, 'error', 8000);
+    await refreshStatus();
+  } finally {
+    state.toggleBusy = false;
+    renderStatus();
   }
-
-  btn.disabled = false;
-  loadStatus();
 }
 
-// --- Logs ---
+// ---------- Searches ----------
+
+function searchStats(search) {
+  if (!search.enabled) return { text: 'En pause', error: false };
+  if (state.status?.state !== 'running') return { text: 'Bot arrêté', error: false };
+  const stat = state.status.monitor?.searches?.[search.id];
+  if (!stat) {
+    return { text: search.warmedUp ? 'En attente du prochain scan' : 'Préparation au premier scan', error: false };
+  }
+  if (stat.lastError) return { text: `Erreur : ${stat.lastError}`, error: true };
+  const parts = [`${plural(stat.posted, 'annonce')} envoyée${stat.posted > 1 ? 's' : ''}`, `scan ${ago(stat.lastScanAt)}`];
+  if (stat.matches !== null && stat.results !== null) parts.push(`${stat.matches}/${stat.results} correspondent`);
+  return { text: parts.join(' · '), error: false };
+}
+
+function updateSearchStats() {
+  for (const search of state.searches) {
+    const el = document.querySelector(`[data-stats="${CSS.escape(search.id)}"]`);
+    if (!el) continue;
+    const { text, error } = searchStats(search);
+    el.textContent = text;
+    el.classList.toggle('error', error);
+  }
+}
+
+function renderSearches() {
+  const list = $('search-list');
+  list.replaceChildren();
+  if (!state.searches.length) {
+    list.append(h('div', { class: 'empty', text: 'Aucune recherche pour le moment.' }));
+  } else {
+    for (const search of state.searches) list.append(searchRow(search));
+  }
+  updateSearchStats();
+  renderStatus();
+}
+
+function searchRow(search) {
+  const tags = [h('span', { class: 'tag', text: priceLabel(search) })];
+  if (search.conditions.length) {
+    tags.push(h('span', { class: 'tag', text: search.conditions.map((k) => state.conditions[k]?.label ?? k).join(', ') }));
+  }
+  if (search.exclude.length) tags.push(h('span', { class: 'tag', text: `Sans : ${search.exclude.join(', ')}` }));
+  if (search.strict) tags.push(h('span', { class: 'tag', text: 'Titre strict' }));
+
+  const classes = ['search-row'];
+  if (!search.enabled) classes.push('paused');
+  if (search.priority) classes.push('priority');
+
+  return h('div', { class: classes.join(' ') },
+    h('label', { class: 'switch', title: search.enabled ? 'Mettre en pause' : 'Activer' },
+      h('input', {
+        type: 'checkbox',
+        checked: search.enabled,
+        'aria-label': search.enabled ? 'Mettre en pause' : 'Activer',
+        onchange: (e) => patchSearch(search, { enabled: e.target.checked }, e.target),
+      }),
+      h('span', { class: 'slider' })),
+    h('div', { class: 'search-main' },
+      h('div', { class: 'search-title' },
+        h('span', { text: search.query }),
+        search.priority ? h('span', { class: 'tag priority', text: '★ Prioritaire' }) : null,
+        search.enabled ? null : h('span', { class: 'tag paused', text: 'En pause' })),
+      h('div', { class: 'search-meta' }, tags),
+      h('div', { class: 'search-stats', 'data-stats': search.id })),
+    h('div', { class: 'search-actions' },
+      h('button', {
+        class: `btn star${search.priority ? ' on' : ''}`,
+        type: 'button',
+        title: search.priority ? 'Retirer des prioritaires' : 'Marquer comme prioritaire',
+        'aria-pressed': String(search.priority),
+        text: '★',
+        onclick: (e) => patchSearch(search, { priority: !search.priority }, e.currentTarget),
+      }),
+      h('button', { class: 'btn btn-sm', type: 'button', text: 'Aperçu', onclick: (e) => runPreview(search, e.currentTarget) }),
+      h('button', { class: 'btn btn-sm', type: 'button', text: 'Modifier', onclick: () => openSearchDialog(search) }),
+      h('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Supprimer', onclick: (e) => removeSearch(search, e.currentTarget) })));
+}
+
+function replaceSearch(updated) {
+  const index = state.searches.findIndex((s) => s.id === updated.id);
+  if (index === -1) state.searches.push(updated);
+  else state.searches[index] = updated;
+}
+
+async function patchSearch(search, patch, control) {
+  control.disabled = true;
+  try {
+    const updated = await api('PATCH', `/searches/${encodeURIComponent(search.id)}`, patch);
+    replaceSearch(updated);
+    if ('priority' in patch) {
+      if (updated.priority && !state.config.discord.priorityChannelId) {
+        toast('★ Prioritaire, mais aucun salon prioritaire n\'est choisi : les annonces iront dans le salon principal', 'warn', 6000);
+      } else {
+        toast(updated.priority ? `★ « ${updated.query} » ira dans le salon prioritaire` : `« ${updated.query} » n'est plus prioritaire`);
+      }
+    } else {
+      toast(updated.enabled ? `« ${updated.query} » activée` : `« ${updated.query} » mise en pause`);
+    }
+  } catch (err) {
+    toast(err.message, 'error', 6000);
+  } finally {
+    renderSearches();
+  }
+}
+
+async function removeSearch(search, button) {
+  if (!window.confirm(`Supprimer la recherche « ${search.query} » ?`)) return;
+  await withBusy(button, async () => {
+    try {
+      await api('DELETE', `/searches/${encodeURIComponent(search.id)}`);
+      state.searches = state.searches.filter((s) => s.id !== search.id);
+      renderSearches();
+      toast('Recherche supprimée');
+    } catch (err) {
+      toast(err.message, 'error', 6000);
+    }
+  });
+}
+
+// ---------- Search dialog ----------
+
+function renderConditionChips() {
+  const container = $('f-conditions');
+  container.replaceChildren(...Object.entries(state.conditions).map(([key, condition]) => (
+    h('label', { class: 'chip-toggle' },
+      h('input', { type: 'checkbox', value: key }),
+      h('span', { text: condition.label }))
+  )));
+}
+
+function setFormError(message) {
+  const el = $('search-form-error');
+  el.textContent = message || '';
+  el.classList.toggle('hidden', !message);
+}
+
+function openSearchDialog(search = null) {
+  state.editingId = search ? search.id : null;
+  $('search-dialog-title').textContent = search ? 'Modifier la recherche' : 'Nouvelle recherche';
+  $('f-query').value = search?.query ?? '';
+  $('f-price-min').value = search?.priceMin ?? '';
+  $('f-price-max').value = search?.priceMax ?? '';
+  for (const input of $('f-conditions').querySelectorAll('input')) {
+    input.checked = Boolean(search?.conditions.includes(input.value));
+  }
+  $('f-exclude').value = search ? search.exclude.join(', ') : '';
+  $('f-strict').checked = Boolean(search?.strict);
+  $('f-priority').checked = Boolean(search?.priority);
+  for (const input of [$('f-query'), $('f-price-min'), $('f-price-max')]) input.classList.remove('invalid');
+  setFormError(null);
+  $('search-dialog').showModal();
+  $('f-query').focus();
+}
+
+// Returns the form values, or null after showing an error.
+function readSearchForm() {
+  for (const [id, label] of [['f-price-min', 'Prix minimum'], ['f-price-max', 'Prix maximum']]) {
+    const input = $(id);
+    const bad = input.validity.badInput || (input.value !== '' && Number(input.value) < 0);
+    input.classList.toggle('invalid', bad);
+    if (bad) {
+      setFormError(`${label} invalide`);
+      input.focus();
+      return null;
+    }
+  }
+  const query = $('f-query').value.trim();
+  $('f-query').classList.toggle('invalid', !query);
+  if (!query) {
+    setFormError('Les mots-clés sont obligatoires');
+    $('f-query').focus();
+    return null;
+  }
+  const min = $('f-price-min').value;
+  const max = $('f-price-max').value;
+  if (min !== '' && max !== '' && Number(min) > Number(max)) {
+    setFormError('Le prix minimum est supérieur au prix maximum');
+    return null;
+  }
+  setFormError(null);
+  return {
+    query,
+    priceMin: min === '' ? null : Number(min),
+    priceMax: max === '' ? null : Number(max),
+    conditions: [...$('f-conditions').querySelectorAll('input:checked')].map((i) => i.value),
+    exclude: $('f-exclude').value,
+    strict: $('f-strict').checked,
+    priority: $('f-priority').checked,
+  };
+}
+
+async function submitSearchForm(event) {
+  event.preventDefault();
+  const body = readSearchForm();
+  if (!body) return;
+  await withBusy($('btn-form-save'), async () => {
+    try {
+      const editing = state.editingId;
+      const saved = editing
+        ? await api('PUT', `/searches/${encodeURIComponent(editing)}`, body)
+        : await api('POST', '/searches', body);
+      replaceSearch(saved);
+      renderSearches();
+      $('search-dialog').close();
+      if (!editing) {
+        toast('Recherche ajoutée : les annonces déjà en ligne sont ignorées, seules les nouvelles seront envoyées', 'success', 5000);
+      } else {
+        toast(saved.warmedUp ? 'Recherche modifiée' : 'Recherche modifiée : elle repartira des annonces publiées à partir de maintenant', 'success', 5000);
+      }
+    } catch (err) {
+      setFormError(err.message);
+    }
+  });
+}
+
+// ---------- Preview ----------
+
+async function runPreview(search, button) {
+  await withBusy(button, async () => {
+    const label = button.textContent;
+    button.textContent = 'Recherche…';
+    try {
+      const data = await api('POST', '/preview', search);
+      showPreview(search.query, data);
+    } catch (err) {
+      toast(err.message, 'error', 7000);
+    } finally {
+      button.textContent = label;
+    }
+  });
+}
+
+function showPreview(query, data) {
+  $('preview-title').textContent = `Aperçu : « ${query} »`;
+  const total = data.total !== null ? ` (${data.total.toLocaleString('fr-FR')} résultats au total sur Vinted)` : '';
+  let summary = `${plural(data.matched, 'annonce')} correspond${data.matched > 1 ? 'ent' : ''} à vos critères parmi les ${data.fetched} plus récentes${total}.`;
+  if (data.fetched && !data.matched) summary += ' Élargissez les critères (prix, états, mots exclus, titre strict).';
+  if (!data.fetched) summary = 'Aucune annonce trouvée sur Vinted pour ces mots-clés.';
+  $('preview-summary').textContent = summary;
+
+  $('preview-grid').replaceChildren(...data.items.map((item) => {
+    const extra = [item.brand, item.size, item.condition].filter(Boolean).join(' · ');
+    const image = isHttpsUrl(item.photo)
+      ? h('img', { src: item.photo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })
+      : h('div', { class: 'no-photo', text: 'Pas de photo' });
+    return h('a', { class: 'preview-card', href: isHttpsUrl(item.url) ? item.url : '#', target: '_blank', rel: 'noopener noreferrer' },
+      image,
+      h('div', { class: 'preview-info' },
+        h('span', { class: 'preview-price', text: formatMoney(item.price, item.currency) || 'Prix inconnu' }),
+        h('span', { class: 'preview-name', text: item.title }),
+        extra ? h('span', { class: 'preview-extra', text: extra }) : null));
+  }));
+  $('preview-dialog').showModal();
+}
+
+// ---------- Discord ----------
+
+function renderDiscord() {
+  const discord = state.config.discord;
+  const tokenInput = $('discord-token');
+  tokenInput.value = '';
+  tokenInput.placeholder = discord.tokenSet
+    ? `Token enregistré (${discord.tokenHint}) — collez-en un autre pour le remplacer`
+    : 'Collez le token de votre bot';
+  $('discord-ping').checked = discord.priorityPing;
+
+  const summary = $('discord-summary');
+  if (!discord.tokenSet) summary.textContent = 'Non configuré';
+  else if (!discord.channelId) summary.textContent = 'Token enregistré, salon à choisir';
+  else if (state.botName) summary.textContent = `Bot ${state.botName} configuré`;
+  else summary.textContent = 'Configuré';
+}
+
+function reportRestart(restart) {
+  if (!restart) return;
+  if (restart.ok) toast('Bot redémarré avec la nouvelle configuration');
+  else toast(`Enregistré, mais le bot n'a pas pu redémarrer : ${restart.error}`, 'error', 8000);
+}
+
+async function verifyToken({ silent = false } = {}) {
+  const token = $('discord-token').value.trim();
+  if (!token && !state.config.discord.tokenSet) {
+    toast("Collez d'abord le token du bot", 'error');
+    return false;
+  }
+  try {
+    const data = await api('POST', '/discord/verify', token ? { token } : {});
+    state.config = data.config;
+    state.botName = data.username;
+    const link = $('invite-link');
+    link.href = data.inviteUrl;
+    $('invite-box').classList.remove('hidden');
+    renderDiscord();
+    if (!silent) toast(`Bot reconnu : ${data.username}`);
+    reportRestart(data.restart);
+    await loadGuilds();
+    return true;
+  } catch (err) {
+    if (silent) $('discord-summary').textContent = `Vérification du token impossible : ${err.message}`;
+    else toast(err.message, 'error', 7000);
+    return false;
+  }
+}
+
+function fillChannelSelect(select, channels, firstLabel, wanted) {
+  select.replaceChildren(h('option', { value: '', text: firstLabel }));
+  let group = null;
+  let groupName = null;
+  for (const channel of channels) {
+    if (channel.category !== groupName) {
+      groupName = channel.category;
+      group = groupName ? h('optgroup', { label: groupName }) : null;
+      if (group) select.append(group);
+    }
+    (group ?? select).append(h('option', { value: channel.id, text: `# ${channel.name}` }));
+  }
+  select.value = channels.some((c) => c.id === wanted) ? wanted : '';
+}
+
+async function loadGuilds() {
+  const select = $('discord-guild');
+  let guilds;
+  try {
+    guilds = await api('GET', '/discord/guilds');
+  } catch (err) {
+    toast(err.message, 'error', 6000);
+    return;
+  }
+  const wanted = select.value || state.config.discord.guildId;
+  select.replaceChildren(h('option', {
+    value: '',
+    text: guilds.length ? '— Choisir un serveur —' : "Aucun serveur : invitez d'abord le bot",
+  }));
+  for (const guild of guilds) select.append(h('option', { value: guild.id, text: guild.name }));
+  select.value = guilds.some((g) => g.id === wanted) ? wanted : '';
+  await loadChannels();
+}
+
+async function loadChannels() {
+  const guildId = $('discord-guild').value;
+  const main = $('discord-channel');
+  const priority = $('discord-priority-channel');
+  if (!guildId) {
+    fillChannelSelect(main, [], '—', '');
+    fillChannelSelect(priority, [], 'Aucun', '');
+    return;
+  }
+  let channels;
+  try {
+    channels = await api('GET', `/discord/guilds/${encodeURIComponent(guildId)}/channels`);
+  } catch (err) {
+    toast(err.message, 'error', 6000);
+    return;
+  }
+  const sameGuild = guildId === state.config.discord.guildId;
+  fillChannelSelect(main, channels, '— Choisir un salon —', main.value || (sameGuild ? state.config.discord.channelId : ''));
+  fillChannelSelect(priority, channels, 'Aucun', priority.value || (sameGuild ? state.config.discord.priorityChannelId : ''));
+}
+
+async function saveDiscord() {
+  await withBusy($('btn-save-discord'), async () => {
+    if ($('discord-token').value.trim() && !(await verifyToken())) return;
+    if (!state.config.discord.tokenSet) {
+      toast("Collez et vérifiez d'abord le token du bot", 'error');
+      return;
+    }
+    try {
+      const data = await api('PUT', '/config/discord', {
+        guildId: $('discord-guild').value,
+        channelId: $('discord-channel').value,
+        priorityChannelId: $('discord-priority-channel').value,
+        priorityPing: $('discord-ping').checked,
+      });
+      state.config = data.config;
+      renderDiscord();
+      renderBanner();
+      toast('Configuration Discord enregistrée');
+      reportRestart(data.restart);
+    } catch (err) {
+      toast(err.message, 'error', 6000);
+    }
+  });
+}
+
+// ---------- Settings ----------
+
+function renderSettings() {
+  const { intervalMin, intervalMax } = state.limits;
+  const domain = $('setting-domain');
+  domain.replaceChildren(...state.domains.map((d) => h('option', { value: d.value, text: d.label })));
+  domain.value = state.config.vinted.domain;
+  const interval = $('setting-interval');
+  interval.min = intervalMin;
+  interval.max = intervalMax;
+  interval.value = state.config.vinted.intervalSeconds;
+  $('interval-hint').textContent = `Entre ${intervalMin} et ${intervalMax} s. Trop court = risque de blocage par Vinted : 30 à 90 s est un bon compromis.`;
+  $('setting-autostart').checked = state.config.autoStart;
+}
+
+async function saveSettings() {
+  const input = $('setting-interval');
+  const interval = Number(input.value);
+  const { intervalMin, intervalMax } = state.limits;
+  const valid = Number.isInteger(interval) && interval >= intervalMin && interval <= intervalMax;
+  input.classList.toggle('invalid', !valid);
+  if (!valid) {
+    toast(`L'intervalle doit être un nombre entier entre ${intervalMin} et ${intervalMax}`, 'error');
+    return;
+  }
+  await withBusy($('btn-save-settings'), async () => {
+    try {
+      const data = await api('PUT', '/config/general', {
+        domain: $('setting-domain').value,
+        intervalSeconds: interval,
+        autoStart: $('setting-autostart').checked,
+      });
+      state.config = data.config;
+      toast('Paramètres enregistrés');
+    } catch (err) {
+      toast(err.message, 'error', 6000);
+    }
+  });
+}
+
+// ---------- Logs ----------
+
+function appendLog(entry) {
+  const list = $('log-list');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  list.append(h('div', { class: `log-entry ${entry.level}` },
+    h('span', { class: 'log-time', text: new Date(entry.time).toLocaleTimeString('fr-FR') }),
+    h('span', { class: 'log-scope', text: entry.scope }),
+    h('span', { class: 'log-msg', text: entry.message })));
+  while (list.childElementCount > 400) list.firstElementChild.remove();
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
 
 function connectLogs() {
-  const src = new EventSource('/api/logs');
-  src.onmessage = (e) => {
-    const entry = JSON.parse(e.data);
+  const source = new EventSource('/api/logs');
+  source.onmessage = (event) => {
+    let entry;
+    try {
+      entry = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    // EventSource replays recent entries on reconnect: skip the ones already shown.
+    if (entry.boot !== state.logBoot) {
+      state.logBoot = entry.boot;
+      state.lastLogId = 0;
+    }
+    if (entry.id <= state.lastLogId) return;
+    state.lastLogId = entry.id;
     appendLog(entry);
   };
 }
 
-function appendLog(entry) {
-  const container = document.getElementById('log-container');
-  const div = document.createElement('div');
-  div.className = `log-entry ${entry.level}`;
-  const time = new Date(entry.time).toLocaleTimeString('fr-FR');
-  div.innerHTML = `<span class="time">${time}</span><span class="msg">${esc(entry.message)}</span>`;
-  container.appendChild(div);
-  container.scrollTop = container.scrollHeight;
+// ---------- Init ----------
 
-  while (container.children.length > 200) container.firstChild.remove();
+function bindEvents() {
+  $('btn-toggle').addEventListener('click', toggleBot);
+  $('btn-new-search').addEventListener('click', () => openSearchDialog());
+  $('search-form').addEventListener('submit', submitSearchForm);
+  $('btn-form-preview').addEventListener('click', (e) => {
+    const body = readSearchForm();
+    if (body) runPreview(body, e.currentTarget);
+  });
+  $('btn-verify').addEventListener('click', (e) => withBusy(e.currentTarget, () => verifyToken()));
+  $('discord-token').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('btn-verify').click();
+  });
+  $('btn-refresh-guilds').addEventListener('click', (e) => withBusy(e.currentTarget, async () => {
+    if (!state.config.discord.tokenSet) {
+      toast("Vérifiez d'abord le token du bot", 'error');
+      return;
+    }
+    await loadGuilds();
+    toast('Liste des serveurs actualisée');
+  }));
+  $('discord-guild').addEventListener('change', loadChannels);
+  $('btn-save-discord').addEventListener('click', saveDiscord);
+  $('btn-save-settings').addEventListener('click', saveSettings);
+  $('btn-clear-logs').addEventListener('click', () => $('log-list').replaceChildren());
+  for (const button of document.querySelectorAll('[data-close]')) {
+    button.addEventListener('click', () => button.closest('dialog').close());
+  }
 }
 
-function clearLogs() {
-  document.getElementById('log-container').innerHTML = '';
+async function init() {
+  bindEvents();
+  let data;
+  try {
+    data = await api('GET', '/bootstrap');
+  } catch (err) {
+    const banner = $('banner');
+    banner.className = 'banner error';
+    banner.textContent = err.message;
+    return;
+  }
+
+  state.config = data.config;
+  state.searches = data.searches;
+  state.conditions = data.conditions;
+  state.domains = data.domains;
+  state.limits = data.limits;
+  $('app-version').textContent = `v${data.version}`;
+
+  renderConditionChips();
+  renderDiscord();
+  renderSettings();
+  renderSearches();
+  connectLogs();
+
+  await refreshStatus();
+  setInterval(refreshStatus, 3000);
+
+  if (state.config.discord.tokenSet) verifyToken({ silent: true });
 }
 
-// --- Helpers ---
-
-function copyCode(btn) {
-  const code = btn.parentElement.querySelector('code').textContent;
-  navigator.clipboard.writeText(code);
-  btn.textContent = 'Copié !';
-  setTimeout(() => btn.textContent = 'Copier', 1500);
-}
-
-function toast(msg, type = 'success') {
-  document.querySelectorAll('.toast').forEach(t => t.remove());
-  const div = document.createElement('div');
-  div.className = `toast ${type}`;
-  div.textContent = msg;
-  document.body.appendChild(div);
-  setTimeout(() => div.remove(), 3000);
-}
-
-function esc(str) {
-  const d = document.createElement('div');
-  d.textContent = str;
-  return d.innerHTML;
-}
+init();

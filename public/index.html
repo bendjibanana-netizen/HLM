@@ -2,187 +2,196 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HLM - Bot Vinted</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HLM · Bot Vinted</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2309b1ba'/%3E%3Ctext x='16' y='22' font-family='Arial' font-size='14' font-weight='700' text-anchor='middle' fill='%23fff'%3EH%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div class="header-left">
-      <h1 class="logo">HLM</h1>
-      <span class="subtitle">Bot Vinted</span>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">HLM</span>
+      <span class="brand-sub">Vinted → Discord <span id="app-version" class="muted"></span></span>
     </div>
-    <div class="header-right">
-      <span class="badge" id="badge-discord">Discord</span>
-      <span class="badge" id="badge-vinted">Vinted</span>
-      <button class="btn-power" id="btn-power" title="Démarrer / Arrêter le bot">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="12"/><path d="M16.24 7.76a6 6 0 1 1-8.49 0"/></svg>
-      </button>
+    <div class="topbar-actions">
+      <span id="bot-pill" class="pill" data-state="stopped"><span class="dot"></span><span id="bot-pill-text">Arrêté</span></span>
+      <button id="btn-toggle" class="btn btn-primary" type="button" disabled>Démarrer</button>
     </div>
   </header>
 
-  <main>
-    <!-- Configuration Discord -->
-    <section class="card" id="card-discord">
-      <div class="card-header">
-        <h2>Discord</h2>
-        <span class="card-status" id="discord-status">Non configuré</span>
-      </div>
-      <div class="card-body">
-        <div class="form-group">
-          <label>Token du bot</label>
-          <div class="input-row">
-            <input type="password" id="discord-token" placeholder="Collez votre token ici">
-            <button class="btn btn-sm" onclick="testDiscord()">Tester</button>
-          </div>
-          <small>
-            <a href="https://discord.com/developers/applications" target="_blank">Créer un bot Discord</a>
-            &rarr; Bot &rarr; Reset Token &rarr; Copier
-          </small>
-        </div>
-        <div class="form-group">
-          <label>Client ID (Application ID)</label>
-          <input type="text" id="discord-clientid" placeholder="Ex: 123456789012345678">
-          <small>Discord Developer Portal &rarr; General Information &rarr; Application ID</small>
-        </div>
-        <div id="discord-invite-box" class="invite-box hidden">
-          <p>Le bot doit d'abord rejoindre votre serveur :</p>
-          <a id="discord-invite-link" class="btn btn-discord" href="#" target="_blank">Inviter le bot sur mon serveur</a>
-          <small>Après l'invitation, cliquez sur Rafraîchir ci-dessous.</small>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Serveur</label>
-            <div class="select-row">
-              <select id="discord-guild"><option value="">-- Sélectionner --</option></select>
-              <button class="btn btn-sm" onclick="refreshGuilds()" title="Rafraîchir la liste">&#x21bb;</button>
-            </div>
-            <div id="guild-hint" class="hidden">
-              <small>Pas dans la liste ? <a href="#" onclick="toggleManualIds(event)">Saisie manuelle</a></small>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Salon (tous les articles)</label>
-            <div class="select-row">
-              <select id="discord-channel"><option value="">-- Sélectionner --</option></select>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Salon prioritaire (bonnes affaires)</label>
-            <div class="select-row">
-              <select id="discord-priority-channel"><option value="">-- Aucun --</option></select>
-            </div>
-            <small>Les recherches marquées prioritaires iront dans ce salon</small>
-          </div>
-        </div>
-        <div id="manual-ids" class="hidden" style="margin-top:10px">
-          <div class="form-row">
-            <div class="form-group">
-              <label>ID Serveur (manuel)</label>
-              <input type="text" id="discord-guild-manual" placeholder="Clic droit serveur > Copier l'identifiant">
-            </div>
-            <div class="form-group">
-              <label>ID Salon (manuel)</label>
-              <input type="text" id="discord-channel-manual" placeholder="Clic droit salon > Copier l'identifiant">
-            </div>
-          </div>
-          <small>Activez le <strong>Mode développeur</strong> dans Discord &rarr; Paramètres &rarr; Avancés pour copier les IDs.</small>
-        </div>
-        <button class="btn btn-primary" onclick="saveDiscord()" style="margin-top:14px">Enregistrer Discord</button>
-      </div>
+  <main class="layout">
+    <div id="banner" class="banner hidden" role="status"></div>
+
+    <section class="stats" aria-label="Statistiques">
+      <div class="stat"><span class="stat-value" id="stat-posted">0</span><span class="stat-label">Annonces envoyées</span></div>
+      <div class="stat"><span class="stat-value" id="stat-active">0</span><span class="stat-label">Recherches actives</span></div>
+      <div class="stat"><span class="stat-value" id="stat-last">—</span><span class="stat-label">Dernier scan</span></div>
+      <div class="stat"><span class="stat-value" id="stat-next">—</span><span class="stat-label">Prochain scan</span></div>
     </section>
 
-    <!-- Configuration Vinted -->
-    <section class="card" id="card-vinted">
+    <section class="card">
       <div class="card-header">
-        <h2>Vinted</h2>
-        <span class="card-status" id="vinted-status">Non connecté</span>
+        <div>
+          <h2>Recherches</h2>
+          <p class="card-sub">Chaque nouvelle annonce correspondante est envoyée sur Discord. ★ = salon prioritaire.</p>
+        </div>
+        <button id="btn-new-search" class="btn btn-primary" type="button">+ Nouvelle recherche</button>
       </div>
-      <div class="card-body">
-        <div class="cookie-guide">
-          <p><strong>Pour lier votre compte Vinted :</strong></p>
-          <ol>
-            <li>Ouvrez <a href="https://www.vinted.fr" target="_blank">vinted.fr</a> et connectez-vous</li>
-            <li>Appuyez sur <kbd>F12</kbd> pour ouvrir les outils développeur</li>
-            <li>Allez dans l'onglet <strong>Network</strong> (Réseau)</li>
-            <li>Rafraîchissez la page (<kbd>F5</kbd>)</li>
-            <li>Cliquez sur la première requête (<code>www.vinted.fr</code>)</li>
-            <li>Dans <strong>Request Headers</strong>, copiez toute la valeur de <strong>Cookie</strong></li>
-          </ol>
-          <p class="hint" style="margin-top:8px">Cette méthode capture tous les cookies (y compris les httpOnly nécessaires à l'authentification).</p>
-        </div>
-        <div class="form-group">
-          <label>Cookie Vinted</label>
-          <div class="input-row">
-            <textarea id="vinted-cookie" rows="3" placeholder="Collez vos cookies ici..."></textarea>
-            <button class="btn btn-sm" onclick="testVinted()">Tester</button>
-          </div>
-        </div>
-        <div id="vinted-user-info" class="user-info hidden"></div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>Message automatique</label>
-            <textarea id="vinted-message" rows="2" placeholder="Message envoyé aux vendeurs"></textarea>
-          </div>
-          <div class="form-group">
-            <label>Intervalle de scan (sec)</label>
-            <input type="number" id="vinted-interval" min="15" value="30">
-          </div>
-        </div>
-        <button class="btn btn-primary" onclick="saveVinted()">Enregistrer Vinted</button>
-      </div>
+      <div id="search-list" class="search-list"></div>
     </section>
 
-    <!-- Recherches -->
-    <section class="card" id="card-searches">
-      <div class="card-header">
-        <h2>Recherches</h2>
-        <span class="card-status" id="search-count">0 actives</span>
-      </div>
-      <div class="card-body">
-        <div class="search-form">
-          <div class="form-row three">
-            <div class="form-group">
-              <label>Titre / Mots-clés</label>
-              <input type="text" id="search-query" placeholder="Ex: Nike Air Max 90">
+    <div class="grid-2">
+      <section class="card" id="card-discord">
+        <div class="card-header">
+          <div>
+            <h2>Discord</h2>
+            <p class="card-sub" id="discord-summary">Non configuré</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label for="discord-token">Token du bot</label>
+            <div class="input-row">
+              <input id="discord-token" type="password" autocomplete="off" spellcheck="false" placeholder="Collez le token de votre bot">
+              <button id="btn-verify" class="btn" type="button">Vérifier</button>
             </div>
-            <div class="form-group">
-              <label>Prix max (€)</label>
-              <input type="number" id="search-price" min="1" placeholder="50">
-            </div>
-            <div class="form-group">
-              <label>État (facultatif)</label>
-              <select id="search-condition">
-                <option value="">Tous les états</option>
-                <option value="neuf_etiquette">Neuf avec étiquette</option>
-                <option value="neuf">Neuf sans étiquette</option>
-                <option value="tres_bon">Très bon état</option>
-                <option value="bon">Bon état</option>
-                <option value="satisfaisant">Satisfaisant</option>
-              </select>
+            <small>
+              <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Portail développeur Discord</a>
+              → votre application → Bot → Reset Token.
+            </small>
+          </div>
+
+          <div id="invite-box" class="invite hidden">
+            <span>Le bot doit être invité sur votre serveur :</span>
+            <a id="invite-link" class="btn btn-discord" href="#" target="_blank" rel="noopener noreferrer">Inviter le bot</a>
+          </div>
+
+          <div class="field">
+            <label for="discord-guild">Serveur</label>
+            <div class="input-row">
+              <select id="discord-guild"><option value="">— Vérifiez d'abord le token —</option></select>
+              <button id="btn-refresh-guilds" class="btn btn-icon" type="button" title="Actualiser la liste" aria-label="Actualiser la liste">↻</button>
             </div>
           </div>
-          <label class="checkbox-row" style="margin-top:10px">
-            <input type="checkbox" id="search-priority">
-            <span>Prioritaire (bonne affaire &rarr; salon dédié)</span>
+          <div class="field">
+            <label for="discord-channel">Salon principal (toutes les annonces)</label>
+            <select id="discord-channel"><option value="">—</option></select>
+          </div>
+          <div class="field">
+            <label for="discord-priority-channel">Salon prioritaire (bonnes affaires)</label>
+            <select id="discord-priority-channel"><option value="">Aucun</option></select>
+            <small>Les recherches marquées ★ y sont envoyées, pour les repérer sans scroller.</small>
+          </div>
+          <label class="check">
+            <input id="discord-ping" type="checkbox">
+            <span>Mentionner <code>@here</code> pour chaque annonce prioritaire</span>
           </label>
-          <button class="btn btn-success" onclick="addSearch()" style="margin-top:8px">Ajouter la recherche</button>
+          <div class="card-actions">
+            <button id="btn-save-discord" class="btn btn-primary" type="button">Enregistrer</button>
+          </div>
         </div>
-        <div id="search-list" class="search-list"></div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Logs -->
-    <section class="card" id="card-logs">
+      <section class="card" id="card-settings">
+        <div class="card-header">
+          <div>
+            <h2>Paramètres</h2>
+            <p class="card-sub">Appliqués immédiatement, même bot démarré.</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label for="setting-domain">Pays Vinted</label>
+            <select id="setting-domain"></select>
+          </div>
+          <div class="field">
+            <label for="setting-interval">Intervalle entre deux scans (secondes)</label>
+            <input id="setting-interval" type="number" inputmode="numeric" step="1">
+            <small id="interval-hint"></small>
+          </div>
+          <label class="check">
+            <input id="setting-autostart" type="checkbox">
+            <span>Démarrer le bot automatiquement au lancement du programme</span>
+          </label>
+          <div class="card-actions">
+            <button id="btn-save-settings" class="btn btn-primary" type="button">Enregistrer</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
       <div class="card-header">
-        <h2>Activité</h2>
-        <button class="btn btn-sm" onclick="clearLogs()">Effacer</button>
+        <div>
+          <h2>Activité</h2>
+          <p class="card-sub">Journal en direct du bot.</p>
+        </div>
+        <button id="btn-clear-logs" class="btn" type="button">Effacer</button>
       </div>
-      <div class="card-body">
-        <div id="log-container" class="log-container"></div>
-      </div>
+      <div id="log-list" class="log-list" aria-live="polite"></div>
     </section>
   </main>
+
+  <dialog id="search-dialog" class="dialog">
+    <form id="search-form" method="dialog" novalidate>
+      <div class="dialog-header">
+        <h3 id="search-dialog-title">Nouvelle recherche</h3>
+        <button class="btn btn-icon" type="button" data-close aria-label="Fermer">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="field">
+          <label for="f-query">Mots-clés</label>
+          <input id="f-query" type="text" maxlength="120" placeholder="Ex : Nike Air Max 90" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="f-price-min">Prix min (€)</label>
+            <input id="f-price-min" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Aucun">
+          </div>
+          <div class="field">
+            <label for="f-price-max">Prix max (€)</label>
+            <input id="f-price-max" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Aucun">
+          </div>
+        </div>
+        <fieldset class="field">
+          <legend>États acceptés <span class="muted">(aucun coché = tous)</span></legend>
+          <div id="f-conditions" class="chips"></div>
+        </fieldset>
+        <div class="field">
+          <label for="f-exclude">Mots à exclure <span class="muted">(séparés par des virgules)</span></label>
+          <input id="f-exclude" type="text" placeholder="Ex : lot, enfant, contrefaçon">
+        </div>
+        <label class="check">
+          <input id="f-strict" type="checkbox">
+          <span>Tous les mots-clés doivent figurer dans le titre ou la marque</span>
+        </label>
+        <label class="check">
+          <input id="f-priority" type="checkbox">
+          <span>★ Prioritaire : envoyer dans le salon des bonnes affaires</span>
+        </label>
+        <p id="search-form-error" class="form-error hidden" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="btn-form-preview" class="btn" type="button">Aperçu</button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close>Annuler</button>
+        <button id="btn-form-save" class="btn btn-primary" type="submit">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="preview-dialog" class="dialog dialog-wide">
+    <div class="dialog-header">
+      <h3 id="preview-title">Aperçu</h3>
+      <button class="btn btn-icon" type="button" data-close aria-label="Fermer">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p id="preview-summary" class="muted"></p>
+      <div id="preview-grid" class="preview-grid"></div>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
 
   <script src="app.js"></script>
 </body>

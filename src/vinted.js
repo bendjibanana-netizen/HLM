@@ -1,386 +1,407 @@
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+import { DEFAULT_DOMAIN } from './constants.js';
+import { conditionKeyFromLabel } from './matcher.js';
+import { createLogger } from './logger.js';
 
-const BROWSER_HEADERS = {
-  'User-Agent': USER_AGENT,
-  'Accept': 'application/json, text/plain, */*',
-  'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-  'DNT': '1',
-  'Connection': 'keep-alive',
-  'Sec-Fetch-Dest': 'empty',
-  'Sec-Fetch-Mode': 'cors',
-  'Sec-Fetch-Site': 'same-site',
+const log = createLogger('Vinted');
+
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const CLIENT_HINTS = {
   'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
   'sec-ch-ua-mobile': '?0',
   'sec-ch-ua-platform': '"Windows"',
 };
+const ACCEPT_LANGUAGE = 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7';
+const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_REDIRECTS = 5;
+const MAX_ATTEMPTS = 3;
+const SESSION_MIN_TTL_MS = 60_000;
+const SESSION_MAX_TTL_MS = 30 * 60_000;
+const SESSION_DEFAULT_TTL_MS = 15 * 60_000;
 
-const ETATS = {
-  'neuf_etiquette': { ids: [6], label: 'Neuf avec étiquette' },
-  'neuf':           { ids: [1], label: 'Neuf sans étiquette' },
-  'tres_bon':       { ids: [2], label: 'Très bon état' },
-  'bon':            { ids: [3], label: 'Bon état' },
-  'satisfaisant':   { ids: [4], label: 'Satisfaisant' },
-};
+export class VintedError extends Error {
+  constructor(message, { status = null, code = 'error' } = {}) {
+    super(message);
+    this.name = 'VintedError';
+    this.status = status;
+    this.code = code;
+  }
+}
 
-export { ETATS };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+function splitSetCookie(header) {
+  if (!header) return [];
+  return header.split(/,(?=\s*[^;,=\s]+=)/);
+}
+
+function jwtExpiry(token) {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractCsrf(html) {
+  const meta = html.match(/<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"/i);
+  if (meta) return meta[1];
+  const json = html.match(/\\?"CSRF_TOKEN\\?"\s*:\s*\\?"([A-Za-z0-9_\-+/=]{16,})/);
+  return json ? json[1] : null;
+}
+
+function preview(text) {
+  if (!text) return '(réponse vide)';
+  if (/<html|<!doctype/i.test(text)) {
+    const title = text.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim();
+    return title ? `page HTML « ${title} »` : 'page HTML';
+  }
+  return text.replace(/\s+/g, ' ').slice(0, 160);
+}
+
+function toAmount(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'object') return toAmount(value.amount ?? value.value ?? null);
+  const n = typeof value === 'number' ? value : Number(String(value).replace(/\s/g, '').replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+function text(value) {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return String(value);
+  return '';
+}
+
+function safeUrl(value, base) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const url = new URL(value, base);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export class VintedClient {
-  constructor(config) {
-    this.domain = config.domain || 'www.vinted.fr';
-    // Extract TLD for api host: www.vinted.fr -> vinted.fr
-    const tld = this.domain.replace(/^www\./, '');
-    this.baseUrl = `https://${this.domain}`;
-    this.apiUrl = `https://api.${tld}`;
-    this.accessToken = null;
-    this.csrfToken = null;
+  constructor(domain = DEFAULT_DOMAIN) {
+    const host = String(domain).replace(/^www\./, '');
+    this.domain = `www.${host}`;
+    this.webOrigin = `https://www.${host}`;
+    this.apiOrigin = `https://api.${host}`;
+    this.statusFilterAccepted = true;
+    this.pendingSession = null;
+    this.resetSession();
+  }
+
+  resetSession() {
+    this.cookies = new Map();
+    this.token = null;
     this.anonId = null;
-    this.userCookie = config.cookie || '';
-    this.jar = new Map();
-    this.lastRefresh = 0;
+    this.csrf = null;
+    this.sessionExpiresAt = 0;
   }
 
-  get sessionCookie() {
-    return [...this.jar.keys()].find(k => k.endsWith('_session')) ? 'ok' : null;
-  }
-
-  setCookie(cookie) {
-    this.userCookie = cookie;
-    this.invalidate();
-  }
-
-  invalidate() {
-    this.accessToken = null;
-    this.csrfToken = null;
-    this.anonId = null;
-    this.jar.clear();
-    this.lastRefresh = 0;
-  }
-
-  absorbCookies(res) {
-    for (const c of res.headers.getSetCookie?.() || []) {
-      const pair = c.split(';')[0];
+  storeCookies(res) {
+    const list = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : splitSetCookie(res.headers.get('set-cookie'));
+    for (const raw of list) {
+      const [pair, ...attributes] = raw.split(';');
       const eq = pair.indexOf('=');
       if (eq <= 0) continue;
       const name = pair.slice(0, eq).trim();
       const value = pair.slice(eq + 1).trim();
-      if (!value || /max-age=0/i.test(c)) this.jar.delete(name);
-      else this.jar.set(name, value);
+      const expired = !value || value === 'deleted'
+        || attributes.some((a) => /^\s*max-age\s*=\s*(0|-\d+)\s*$/i.test(a));
+      if (expired) this.cookies.delete(name);
+      else this.cookies.set(name, value);
     }
   }
 
-  jarHeader() {
-    return [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  cookieHeader() {
+    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
-  async refreshSession(force = false) {
-    const now = Date.now();
-    if (!force && this.accessToken && now - this.lastRefresh < 4 * 60 * 1000) return;
-
-    // Fresh anonymous session every time: stale browser cookies cause 401 on svc-catalogue
-    this.invalidate();
-    console.log('[Vinted] Récupération session...');
-
+  async send(url, init = {}) {
     try {
-      const homeRes = await fetch(this.baseUrl, {
-        headers: {
-          ...BROWSER_HEADERS,
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Sec-Fetch-Dest': 'document',
-          'Sec-Fetch-Mode': 'navigate',
-          'Sec-Fetch-Site': 'none',
-          'Sec-Fetch-User': '?1',
-          'Upgrade-Insecure-Requests': '1',
-        },
-        redirect: 'follow',
-      });
-      console.log(`[Vinted] Homepage: ${homeRes.status}`);
-      this.absorbCookies(homeRes);
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
-      console.warn('[Vinted] Erreur homepage:', err.message);
+      const reason = err?.name === 'TimeoutError'
+        ? 'délai dépassé'
+        : err?.cause?.code || err?.message || 'erreur inconnue';
+      throw new VintedError(`Connexion à Vinted impossible (${reason})`, { code: 'network' });
     }
-
-    this.anonId = this.jar.get('anon_id') || null;
-    const csrf = this.jar.get('csrf_token');
-    if (csrf) this.csrfToken = decodeURIComponent(csrf);
-
-    const webToken = this.jar.get('access_token_web');
-    if (webToken) {
-      this.accessToken = webToken;
-      this.lastRefresh = now;
-      console.log('[Vinted] Token web obtenu');
-      return;
-    }
-
-    try {
-      console.log('[Vinted] Pas de access_token_web, tentative OAuth...');
-      const tokenRes = await fetch(`${this.baseUrl}/oauth/token`, {
-        method: 'POST',
-        headers: {
-          ...BROWSER_HEADERS,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Referer': `${this.baseUrl}/`,
-          'Origin': this.baseUrl,
-          'Sec-Fetch-Site': 'same-origin',
-          ...(this.jar.size && { 'Cookie': this.jarHeader() }),
-        },
-        body: 'grant_type=client_credentials&client_id=web&scope=public',
-      });
-      console.log(`[Vinted] OAuth: ${tokenRes.status}`);
-      this.absorbCookies(tokenRes);
-
-      if (tokenRes.ok) {
-        const data = await tokenRes.json();
-        if (data.access_token) {
-          this.accessToken = data.access_token;
-          this.lastRefresh = now;
-          console.log('[Vinted] Token OAuth obtenu');
-          return;
-        }
-      } else {
-        const text = await tokenRes.text().catch(() => '');
-        console.warn(`[Vinted] OAuth échoué ${tokenRes.status}: ${text.slice(0, 200)}`);
-      }
-    } catch (err) {
-      console.warn('[Vinted] OAuth erreur:', err.message);
-    }
-
-    const userToken = this.userCookie.match(/(?:^|;\s*)access_token_web=([^;]+)/)?.[1];
-    if (userToken) {
-      this.accessToken = userToken;
-      this.lastRefresh = now;
-      console.warn('[Vinted] Utilisation du token des cookies collés (peut être expiré)');
-      return;
-    }
-
-    console.warn('[Vinted] Aucun token obtenu');
   }
 
-  buildHeaders({ isPost = false } = {}) {
-    const headers = { ...BROWSER_HEADERS };
+  pageHeaders(navigatedFromSite) {
+    return {
+      'User-Agent': USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+      'Accept-Language': ACCEPT_LANGUAGE,
+      ...CLIENT_HINTS,
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': navigatedFromSite ? 'same-origin' : 'none',
+      'Sec-Fetch-User': '?1',
+      'Upgrade-Insecure-Requests': '1',
+      ...(this.cookies.size && { Cookie: this.cookieHeader() }),
+    };
+  }
 
-    if (this.accessToken) headers['Authorization'] = `Bearer ${this.accessToken}`;
-    if (this.anonId) headers['x-anon-id'] = this.anonId;
-
-    const cookie = isPost ? this.userCookie : this.jarHeader();
-    if (cookie) headers['Cookie'] = cookie;
-
-    if (isPost && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken;
-
+  apiHeaders() {
+    const headers = {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json, text/plain, */*',
+      'Accept-Language': ACCEPT_LANGUAGE,
+      ...CLIENT_HINTS,
+      'Sec-Fetch-Dest': 'empty',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Site': 'same-site',
+      Origin: this.webOrigin,
+      Referer: `${this.webOrigin}/`,
+      Authorization: `Bearer ${this.token}`,
+    };
+    if (this.anonId) headers['X-Anon-Id'] = this.anonId;
+    if (this.csrf) headers['X-Csrf-Token'] = this.csrf;
+    if (this.cookies.size) headers.Cookie = this.cookieHeader();
     return headers;
   }
 
-  async catalogGet(path, params = {}) {
-    await this.refreshSession();
+  async ensureSession() {
+    if (this.token && Date.now() < this.sessionExpiresAt) return;
+    if (!this.pendingSession) {
+      this.pendingSession = this.openSession().finally(() => { this.pendingSession = null; });
+    }
+    await this.pendingSession;
+  }
 
-    // New endpoint: api.vinted.fr/svc-catalogue/...
-    const url = new URL(`${this.apiUrl}${path}`);
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null || v === '') continue;
-      if (Array.isArray(v)) {
-        if (v.length === 0) continue;
-        v.forEach(val => url.searchParams.append(`${k}[]`, val));
-      } else {
-        url.searchParams.set(k, v);
+  // Loads the homepage like a browser: Vinted hands out the anonymous access_token_web cookie there.
+  async openSession() {
+    this.resetSession();
+    let url = `${this.webOrigin}/`;
+    let res = null;
+    let html = '';
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      res = await this.send(url, { headers: this.pageHeaders(hop > 0), redirect: 'manual' });
+      this.storeCookies(res);
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        await res.body?.cancel().catch(() => {});
+        const next = safeUrl(location, url);
+        if (!next || !next.startsWith('https://')) break;
+        url = next;
+        continue;
       }
+      html = await res.text().catch(() => '');
+      break;
     }
 
-    const send = () => fetch(url, {
-      headers: { ...this.buildHeaders(), 'Referer': `${this.baseUrl}/`, 'Origin': this.baseUrl },
-    });
+    this.anonId = res.headers.get('x-anon-id') || this.cookies.get('anon_id') || null;
+    this.csrf = extractCsrf(html);
 
-    let res = await send();
-    for (let attempt = 0; attempt < 2 && (res.status === 401 || res.status === 403); attempt++) {
-      console.warn(`[Vinted] Catalogue ${res.status}, nouvelle session (essai ${attempt + 1}/2)`);
-      await sleep(1500 * (attempt + 1));
-      await this.refreshSession(true);
-      res = await send();
+    let token = this.cookies.get('access_token_web') || null;
+    let source = 'jeton web';
+    if (!token) {
+      token = await this.fetchOAuthToken();
+      source = 'jeton OAuth';
+    }
+    if (!token) {
+      const hint = res.status === 403 ? ' — protection anti-robot probable, nouvel essai plus tard' : '';
+      throw new VintedError(
+        `Vinted n'a fourni aucun jeton d'accès (page d'accueil HTTP ${res.status}${hint})`,
+        { status: res.status, code: 'session' },
+      );
     }
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      const preview = text.includes('<!DOCTYPE')
-        ? `(page HTML "${text.match(/<title>([^<]*)/)?.[1] || '?'}")`
-        : text.slice(0, 200);
-      throw new Error(`Catalogue ${res.status}: ${preview}`);
-    }
-
-    return res.json();
+    const now = Date.now();
+    const expiry = jwtExpiry(token);
+    const ttl = expiry ? expiry - now - 60_000 : SESSION_DEFAULT_TTL_MS;
+    this.token = token;
+    this.sessionExpiresAt = now + Math.min(SESSION_MAX_TTL_MS, Math.max(SESSION_MIN_TTL_MS, ttl));
+    log.info(`Session Vinted ouverte sur ${this.domain} (${source})`);
   }
 
-  async apiGet(path, params = {}) {
-    await this.refreshSession();
-
-    const url = new URL(`${this.baseUrl}${path}`);
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null || v === '') continue;
-      if (Array.isArray(v)) {
-        if (v.length === 0) continue;
-        v.forEach(val => url.searchParams.append(`${k}[]`, val));
-      } else {
-        url.searchParams.set(k, v);
-      }
-    }
-
-    const send = () => fetch(url, {
-      headers: { ...this.buildHeaders(), 'Referer': `${this.baseUrl}/`, 'Origin': this.baseUrl, 'Sec-Fetch-Site': 'same-origin' },
-    });
-
-    let res = await send();
-    if (res.status === 401) {
-      await this.refreshSession(true);
-      res = await send();
-    }
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      const preview = text.includes('<!DOCTYPE')
-        ? `(page HTML "${text.match(/<title>([^<]*)/)?.[1] || '?'}")`
-        : text.slice(0, 200);
-      throw new Error(`Vinted API ${res.status}: ${preview}`);
-    }
-
-    return res.json();
-  }
-
-  async apiPost(path, body) {
-    await this.refreshSession();
-
-    if (!this.userCookie) {
-      throw new Error('Cookies utilisateur requis pour les actions authentifiées');
-    }
-
-    const headers = {
-      ...this.buildHeaders({ isPost: true }),
-      'Content-Type': 'application/json',
-      'Referer': `${this.baseUrl}/`,
-      'Origin': this.baseUrl,
-      'Sec-Fetch-Site': 'same-origin',
-    };
-
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Vinted POST ${res.status}: ${text.slice(0, 300)}`);
-    }
-
-    return res.json();
-  }
-
-  async testConnection() {
-    const result = {
-      ok: false,
-      authenticated: false,
-      searchWorks: false,
-      message: '',
-      details: [],
-    };
-
+  async fetchOAuthToken() {
     try {
-      await this.refreshSession();
-    } catch (err) {
-      result.message = `Erreur connexion: ${err.message}`;
-      return result;
-    }
-
-    result.details.push(this.accessToken ? 'Token: OK' : 'Token: absent');
-    result.details.push(this.sessionCookie ? 'Session: OK' : 'Session: absente');
-
-    if (!this.accessToken && !this.sessionCookie) {
-      result.message = 'Impossible d\'obtenir un token Vinted.';
-      return result;
-    }
-
-    // Test search on new svc-catalogue endpoint
-    try {
-      const data = await this.catalogGet('/svc-catalogue/items', {
-        search_text: 'nike',
-        per_page: 1,
-        order: 'newest_first',
+      const res = await this.send(`${this.webOrigin}/oauth/token`, {
+        method: 'POST',
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'application/json, text/plain, */*',
+          'Accept-Language': ACCEPT_LANGUAGE,
+          ...CLIENT_HINTS,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Sec-Fetch-Dest': 'empty',
+          'Sec-Fetch-Mode': 'cors',
+          'Sec-Fetch-Site': 'same-origin',
+          Origin: this.webOrigin,
+          Referer: `${this.webOrigin}/`,
+          ...(this.cookies.size && { Cookie: this.cookieHeader() }),
+        },
+        body: 'grant_type=client_credentials&client_id=web&scope=public',
       });
-      if (data.items) {
-        result.ok = true;
-        result.searchWorks = true;
-        result.details.push(`Recherche: OK (${data.pagination?.total_entries || '?'} résultats)`);
-      }
-    } catch (err) {
-      result.details.push(`Recherche: ${err.message}`);
-      console.error('[Vinted] Test recherche:', err.message);
-      result.message = `Recherche échouée: ${err.message}`;
-      return result;
+      this.storeCookies(res);
+      const body = await res.text().catch(() => '');
+      if (!res.ok) return null;
+      const data = JSON.parse(body);
+      return typeof data.access_token === 'string' && data.access_token ? data.access_token : null;
+    } catch {
+      return null;
     }
-
-    result.message = `Recherche OK (${result.details.join(' | ')})`;
-    return result;
   }
 
-  async search({ query, priceMax, statusIds, page = 1, perPage = 20 }) {
-    const params = {
+  async getJson(url) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const last = attempt === MAX_ATTEMPTS;
+      await this.ensureSession();
+
+      let res;
+      try {
+        res = await this.send(url, { headers: this.apiHeaders() });
+      } catch (err) {
+        if (last) throw err;
+        await sleep(1000 * attempt);
+        continue;
+      }
+      this.storeCookies(res);
+      const body = await res.text().catch(() => '');
+
+      if (res.ok) {
+        try {
+          return JSON.parse(body);
+        } catch {
+          throw new VintedError('Réponse Vinted illisible (JSON invalide)', { status: res.status, code: 'invalid_response' });
+        }
+      }
+
+      const { status } = res;
+      if (status === 401 || status === 403) {
+        this.resetSession();
+        if (!last) {
+          await sleep(1500 * attempt);
+          continue;
+        }
+        throw new VintedError(
+          `Accès refusé par Vinted (HTTP ${status}) même avec une nouvelle session`,
+          { status, code: 'blocked' },
+        );
+      }
+      if (status === 429) {
+        throw new VintedError('Vinted limite le nombre de requêtes (HTTP 429)', { status, code: 'rate_limited' });
+      }
+      if (status >= 500 && !last) {
+        await sleep(2000 * attempt);
+        continue;
+      }
+      if (status === 400) {
+        throw new VintedError(`Recherche refusée par Vinted (HTTP 400) : ${preview(body)}`, { status, code: 'bad_request' });
+      }
+      if (status === 404) {
+        throw new VintedError(
+          "L'API de recherche Vinted est introuvable (HTTP 404) : Vinted a peut-être modifié son site",
+          { status, code: 'not_found' },
+        );
+      }
+      throw new VintedError(`Erreur Vinted HTTP ${status} : ${preview(body)}`, { status, code: 'http' });
+    }
+    throw new VintedError('Vinted ne répond pas', { code: 'network' });
+  }
+
+  searchUrl({ query, priceMin, priceMax, conditionIds, perPage }) {
+    const params = new URLSearchParams({
       search_text: query,
-      price_to: priceMax,
       order: 'newest_first',
-      page,
-      per_page: perPage,
-    };
+      page: '1',
+      per_page: String(perPage),
+    });
+    if (priceMin !== null && priceMin !== undefined) params.set('price_from', String(priceMin));
+    if (priceMax !== null && priceMax !== undefined) params.set('price_to', String(priceMax));
+    if (conditionIds.length) params.set('attribute_ids[status]', conditionIds.join(','));
+    return `${this.apiOrigin}/svc-catalogue/items?${params}`;
+  }
 
-    if (statusIds?.length) {
-      params['attribute_ids[status]'] = statusIds;
+  async search({ query, priceMin = null, priceMax = null, conditionIds = [], perPage = 30 }) {
+    const useStatus = conditionIds.length > 0 && this.statusFilterAccepted;
+    const base = { query, priceMin, priceMax, perPage };
+    let data;
+    try {
+      data = await this.getJson(this.searchUrl({ ...base, conditionIds: useStatus ? conditionIds : [] }));
+    } catch (err) {
+      if (!useStatus || err.code !== 'bad_request') throw err;
+      this.statusFilterAccepted = false;
+      log.warn("Vinted refuse le filtre d'état : le tri par état se fera localement");
+      data = await this.getJson(this.searchUrl({ ...base, conditionIds: [] }));
     }
 
-    const data = await this.catalogGet('/svc-catalogue/items', params);
-
-    // Debug: log first item structure to find field names
-    if (data.items?.[0] && !this._debugLogged) {
-      this._debugLogged = true;
-      console.log('[Vinted] Structure item:', JSON.stringify(data.items[0], null, 2).slice(0, 1500));
+    if (!data || !Array.isArray(data.items)) {
+      throw new VintedError('Réponse Vinted inattendue (liste « items » absente)', { code: 'invalid_response' });
     }
+
+    const unique = new Map();
+    for (const raw of data.items) {
+      const item = this.normalizeItem(raw);
+      if (item && !unique.has(item.id)) unique.set(item.id, item);
+    }
+    const total = Number(data.pagination?.total_entries);
+    return { items: [...unique.values()], total: Number.isFinite(total) ? total : null };
+  }
+
+  normalizeItem(raw) {
+    if (!raw || typeof raw !== 'object' || raw.id === null || raw.id === undefined) return null;
+    const web = this.webOrigin;
+    const id = String(raw.id);
+    const title = text(raw.title) || 'Article Vinted';
+
+    const photoUrl = (p) => (p && typeof p === 'object' ? safeUrl(p.url || p.full_size_url, web) : null);
+    const photos = [...new Set(
+      [photoUrl(raw.photo), ...(Array.isArray(raw.photos) ? raw.photos.map(photoUrl) : [])].filter(Boolean),
+    )];
+
+    // Newer payloads describe brand/size/condition in "item_box" lines such as "M · Très bon état".
+    const firstLine = text(raw.item_box?.first_line);
+    const lineParts = text(raw.item_box?.second_line).split('·').map((p) => p.trim()).filter(Boolean);
+    let boxCondition = '';
+    let boxSize = '';
+    for (const part of lineParts) {
+      if (!boxCondition && conditionKeyFromLabel(part)) boxCondition = part;
+      else if (!boxSize) boxSize = part;
+    }
+
+    const price = toAmount(raw.price);
+    const totalPrice = toAmount(raw.total_item_price);
+    const currency = [raw.price, raw.total_item_price]
+      .map((p) => (p && typeof p === 'object' ? text(p.currency_code) : ''))
+      .find(Boolean) || text(raw.currency) || 'EUR';
+
+    const timestamp = Number(raw.photo?.high_resolution?.timestamp);
+    const nowSeconds = Date.now() / 1000;
+    const createdAt = timestamp > 1_300_000_000 && timestamp < nowSeconds + 86_400
+      ? new Date(timestamp * 1000).toISOString()
+      : null;
+
+    const user = raw.user && typeof raw.user === 'object' ? raw.user : {};
+    const sellerId = user.id !== null && user.id !== undefined ? String(user.id) : null;
 
     return {
-      items: (data.items || []).map(item => {
-        const rawPrice = item.price || item.total_item_price;
-        const price = typeof rawPrice === 'object'
-          ? parseFloat(rawPrice.amount || rawPrice.value || '0')
-          : parseFloat(rawPrice || '0');
-
-        return {
-          id: item.id,
-          title: item.title,
-          price,
-          currency: (typeof rawPrice === 'object' ? rawPrice.currency_code : item.currency) || 'EUR',
-          url: item.url || `${this.baseUrl}/items/${item.id}`,
-          photo: item.photo?.url || item.photo?.full_size_url || item.photos?.[0]?.url || null,
-          photos: (item.photos || []).map(p => p.url || p.full_size_url).filter(Boolean),
-          brand: item.brand_title || item.brand?.title || item.brand || '',
-          size: item.size_title || item.size?.title || item.size || '',
-          status: item.status,
-          favouriteCount: item.favourite_count || item.favourites_count || 0,
-          user: {
-            id: item.user?.id,
-            login: item.user?.login,
-          },
-        };
-      }),
-      totalEntries: data.pagination?.total_entries || data.total_entries || 0,
+      id,
+      title,
+      url: safeUrl(raw.url || raw.path, web) || `${web}/items/${encodeURIComponent(id)}`,
+      price,
+      totalPrice,
+      currency,
+      brand: text(raw.brand_title) || text(raw.brand?.title) || text(raw.brand)
+        || (firstLine && firstLine !== title ? firstLine : ''),
+      size: text(raw.size_title) || text(raw.size?.title) || boxSize,
+      condition: (typeof raw.status === 'string' ? raw.status.trim() : '') || text(raw.status_title) || boxCondition,
+      statusId: Number.isInteger(raw.status_id) ? raw.status_id : null,
+      photos,
+      createdAt,
+      favourites: Number.isFinite(raw.favourite_count) ? raw.favourite_count : null,
+      seller: {
+        id: sellerId,
+        login: text(user.login),
+        url: safeUrl(user.profile_url, web) || (sellerId ? `${web}/member/${encodeURIComponent(sellerId)}` : null),
+      },
     };
-  }
-
-  async sendMessage(recipientId, message) {
-    return this.apiPost('/api/v2/conversations', {
-      recipient_id: recipientId,
-      message_body: message,
-    });
-  }
-
-  async makeOffer(itemId, price) {
-    return this.apiPost('/api/v2/transactions', {
-      item_id: itemId,
-      offer_price: price,
-    });
   }
 }
