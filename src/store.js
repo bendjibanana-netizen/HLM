@@ -1,0 +1,56 @@
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+
+const DATA_DIR = join(dirname(new URL(import.meta.url).pathname), '..', 'data');
+const SEARCHES_FILE = join(DATA_DIR, 'searches.json');
+const SEEN_FILE = join(DATA_DIR, 'seen.json');
+
+function ensureDataDir() {
+  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function loadJSON(path, fallback) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf-8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJSON(path, data) {
+  ensureDataDir();
+  writeFileSync(path, JSON.stringify(data, null, 2));
+}
+
+export function getSearches() {
+  return loadJSON(SEARCHES_FILE, []);
+}
+
+export function addSearch(search) {
+  const searches = getSearches();
+  const id = Date.now().toString(36);
+  const entry = { id, ...search, createdAt: new Date().toISOString() };
+  searches.push(entry);
+  saveJSON(SEARCHES_FILE, searches);
+  return entry;
+}
+
+export function removeSearch(id) {
+  const searches = getSearches();
+  const idx = searches.findIndex(s => s.id === id);
+  if (idx === -1) return null;
+  const [removed] = searches.splice(idx, 1);
+  saveJSON(SEARCHES_FILE, searches);
+  return removed;
+}
+
+export function getSeenIds() {
+  return new Set(loadJSON(SEEN_FILE, []));
+}
+
+export function markSeen(itemIds) {
+  const seen = loadJSON(SEEN_FILE, []);
+  const updated = [...new Set([...seen, ...itemIds])];
+  if (updated.length > 10000) updated.splice(0, updated.length - 10000);
+  saveJSON(SEEN_FILE, updated);
+}

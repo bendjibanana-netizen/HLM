@@ -1,0 +1,14 @@
+{
+  "name": "hlm-vinted-bot",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Bot Vinted + Discord - Monitoring et achat/revente automatisé",
+  "main": "main.js",
+  "scripts": {
+    "start": "node main.js",
+    "dev": "node --watch main.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3"
+  }
+}

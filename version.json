@@ -1,1 +1,4 @@
-{"version": 15, "fichiers": ["index.html", "main.js", "parametres.html", "lancer.bat"]}
+{
+  "version": 16,
+  "fichiers": ["main.js", "src/vinted.js", "src/bot.js", "src/monitor.js", "src/store.js", "config.example.json", "lancer.bat"]
+}
