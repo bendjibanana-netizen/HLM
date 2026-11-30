@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT_DIR = join(dirname(new URL(import.meta.url).pathname), '..');
+const ROOT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = join(ROOT_DIR, 'data');
 const CONFIG_FILE = join(ROOT_DIR, 'config.json');
 const SEARCHES_FILE = join(DATA_DIR, 'searches.json');
