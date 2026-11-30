@@ -189,6 +189,10 @@ async function testVinted() {
     showVintedUser(r.user);
     document.getElementById('vinted-status').textContent = 'Connecté';
     document.getElementById('vinted-status').classList.add('ok');
+  } else if (r.ok && r.searchWorks) {
+    toast(r.message, 'success');
+    document.getElementById('vinted-status').textContent = 'Recherche OK';
+    document.getElementById('vinted-status').classList.add('ok');
   } else {
     toast(r.message || 'Connexion échouée', 'error');
   }

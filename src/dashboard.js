@@ -125,10 +125,10 @@ export function createDashboard(port = 3000) {
     const client = new VintedClient({ domain: config.vinted?.domain || 'www.vinted.fr', cookie });
     const result = await client.testConnection();
 
-    if (result.ok && result.authenticated) {
-      vintedUser = result.user;
+    if (result.ok) {
       config.vinted.cookie = cookie;
       saveConfig(config);
+      if (result.authenticated) vintedUser = result.user;
     }
 
     res.json(result);
