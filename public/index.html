@@ -97,14 +97,12 @@
           <ol>
             <li>Ouvrez <a href="https://www.vinted.fr" target="_blank">vinted.fr</a> et connectez-vous</li>
             <li>Appuyez sur <kbd>F12</kbd> pour ouvrir les outils développeur</li>
-            <li>Allez dans l'onglet <strong>Console</strong></li>
-            <li>Collez cette commande et appuyez sur Entrée :</li>
+            <li>Allez dans l'onglet <strong>Network</strong> (Réseau)</li>
+            <li>Rafraîchissez la page (<kbd>F5</kbd>)</li>
+            <li>Cliquez sur la première requête (<code>www.vinted.fr</code>)</li>
+            <li>Dans <strong>Request Headers</strong>, copiez toute la valeur de <strong>Cookie</strong></li>
           </ol>
-          <div class="code-block">
-            <code>copy(document.cookie)</code>
-            <button class="btn btn-sm btn-copy" onclick="copyCode(this)">Copier</button>
-          </div>
-          <p class="hint">Les cookies sont maintenant dans votre presse-papier. Collez-les ci-dessous.</p>
+          <p class="hint" style="margin-top:8px">Cette méthode capture tous les cookies (y compris les httpOnly nécessaires à l'authentification).</p>
         </div>
         <div class="form-group">
           <label>Cookie Vinted</label>

@@ -15,46 +15,139 @@ export class VintedClient {
     this.domain = config.domain || 'www.vinted.fr';
     this.baseUrl = `https://${this.domain}`;
     this.sessionCookie = null;
+    this.accessToken = null;
     this.userCookie = config.cookie || '';
     this.lastRefresh = 0;
   }
 
   setCookie(cookie) {
     this.userCookie = cookie;
+    this.accessToken = null;
+    this.lastRefresh = 0;
   }
 
   async refreshSession() {
     const now = Date.now();
-    if (this.sessionCookie && now - this.lastRefresh < 5 * 60 * 1000) return;
+    if (this.accessToken && now - this.lastRefresh < 4 * 60 * 1000) return;
 
-    const res = await fetch(this.baseUrl, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'fr-FR,fr;q=0.9',
-      },
-      redirect: 'manual',
-    });
+    const cookieToUse = this.userCookie || '';
 
-    const cookies = res.headers.getSetCookie?.() || [];
-    for (const c of cookies) {
-      const match = c.match(/_vinted_fr_session=([^;]+)/);
-      if (match) {
-        this.sessionCookie = match[1];
-        this.lastRefresh = now;
-        console.log('[Vinted] Session cookie rafraîchi');
-        return;
+    // Step 1: get session cookie from homepage
+    if (!this.sessionCookie && !this.userCookie) {
+      try {
+        const res = await fetch(this.baseUrl, {
+          headers: {
+            'User-Agent': USER_AGENT,
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'fr-FR,fr;q=0.9',
+          },
+          redirect: 'manual',
+        });
+        const setCookies = res.headers.getSetCookie?.() || [];
+        for (const c of setCookies) {
+          const m = c.match(/_vinted_fr_session=([^;]+)/);
+          if (m) this.sessionCookie = m[1];
+        }
+      } catch (err) {
+        console.warn('[Vinted] Erreur récupération session:', err.message);
       }
     }
 
-    if (!this.sessionCookie) {
-      console.warn('[Vinted] Impossible de récupérer le cookie de session');
+    // If user provided cookies, extract session cookie from them
+    if (this.userCookie && !this.sessionCookie) {
+      const m = this.userCookie.match(/_vinted_fr_session=([^;]+)/);
+      if (m) this.sessionCookie = m[1];
+    }
+
+    const cookie = cookieToUse || (this.sessionCookie ? `_vinted_fr_session=${this.sessionCookie}` : '');
+
+    // Step 2: get OAuth access token
+    try {
+      const tokenRes = await fetch(`${this.baseUrl}/oauth/token`, {
+        method: 'POST',
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          ...(cookie && { 'Cookie': cookie }),
+        },
+        body: 'grant_type=client_credentials&client_id=web&scope=public',
+      });
+
+      if (tokenRes.ok) {
+        const data = await tokenRes.json();
+        if (data.access_token) {
+          this.accessToken = data.access_token;
+          this.lastRefresh = now;
+          console.log('[Vinted] Token OAuth obtenu');
+
+          // Update session cookie from token response
+          const setCookies = tokenRes.headers.getSetCookie?.() || [];
+          for (const c of setCookies) {
+            const m = c.match(/_vinted_fr_session=([^;]+)/);
+            if (m) this.sessionCookie = m[1];
+          }
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('[Vinted] OAuth token échoué:', err.message);
+    }
+
+    // Step 3: fallback - try to extract token from page HTML
+    try {
+      const pageRes = await fetch(this.baseUrl, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Accept': 'text/html',
+          ...(cookie && { 'Cookie': cookie }),
+        },
+      });
+      const html = await pageRes.text();
+
+      const tokenMatch = html.match(/"accessToken"\s*:\s*"([^"]+)"/)
+        || html.match(/"access_token"\s*:\s*"([^"]+)"/)
+        || html.match(/Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/);
+      if (tokenMatch) {
+        this.accessToken = tokenMatch[1];
+        this.lastRefresh = now;
+        console.log('[Vinted] Token extrait de la page');
+        return;
+      }
+
+      // Update session cookie from page response
+      const setCookies = pageRes.headers.getSetCookie?.() || [];
+      for (const c of setCookies) {
+        const m = c.match(/_vinted_fr_session=([^;]+)/);
+        if (m) this.sessionCookie = m[1];
+      }
+    } catch (err) {
+      console.warn('[Vinted] Extraction token page échoué:', err.message);
+    }
+
+    if (!this.accessToken) {
+      console.warn('[Vinted] Aucun token obtenu, les requêtes risquent d\'échouer');
     }
   }
 
-  getCookieHeader() {
-    if (this.userCookie) return this.userCookie;
-    return this.sessionCookie ? `_vinted_fr_session=${this.sessionCookie}` : '';
+  buildHeaders() {
+    const headers = {
+      'User-Agent': USER_AGENT,
+      'Accept': 'application/json, text/plain, */*',
+      'Accept-Language': 'fr-FR,fr;q=0.9',
+    };
+
+    if (this.accessToken) {
+      headers['Authorization'] = `Bearer ${this.accessToken}`;
+    }
+
+    const cookie = this.userCookie
+      || (this.sessionCookie ? `_vinted_fr_session=${this.sessionCookie}` : '');
+    if (cookie) {
+      headers['Cookie'] = cookie;
+    }
+
+    return headers;
   }
 
   async apiGet(path, params = {}) {
@@ -71,18 +164,19 @@ export class VintedClient {
       }
     }
 
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        'Accept': 'application/json, text/plain, */*',
-        'Accept-Language': 'fr-FR,fr;q=0.9',
-        'Cookie': this.getCookieHeader(),
-      },
-    });
+    let res = await fetch(url, { headers: this.buildHeaders() });
+
+    // On 401, force token refresh and retry once
+    if (res.status === 401) {
+      this.accessToken = null;
+      this.lastRefresh = 0;
+      await this.refreshSession();
+      res = await fetch(url, { headers: this.buildHeaders() });
+    }
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Vinted API ${res.status}: ${text.slice(0, 200)}`);
+      throw new Error(`Vinted API ${res.status}: ${text.slice(0, 300)}`);
     }
 
     return res.json();
@@ -92,37 +186,21 @@ export class VintedClient {
     await this.refreshSession();
 
     if (!this.userCookie) {
-      throw new Error('Cookie utilisateur requis pour les actions authentifiées');
+      throw new Error('Cookies utilisateur requis pour les actions authentifiées (messages, offres)');
     }
 
-    const csrfRes = await fetch(`${this.baseUrl}/api/v2/users/current`, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        'Cookie': this.userCookie,
-      },
-    });
-    const csrfCookies = csrfRes.headers.getSetCookie?.() || [];
-    let csrfToken = '';
-    for (const c of csrfCookies) {
-      const m = c.match(/csrf_token=([^;]+)/);
-      if (m) csrfToken = decodeURIComponent(m[1]);
-    }
+    const headers = this.buildHeaders();
+    headers['Content-Type'] = 'application/json';
 
     const res = await fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
-      headers: {
-        'User-Agent': USER_AGENT,
-        'Accept': 'application/json, text/plain, */*',
-        'Content-Type': 'application/json',
-        'Cookie': this.userCookie,
-        ...(csrfToken && { 'X-CSRF-Token': csrfToken }),
-      },
+      headers,
       body: JSON.stringify(body),
     });
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Vinted POST ${res.status}: ${text.slice(0, 200)}`);
+      throw new Error(`Vinted POST ${res.status}: ${text.slice(0, 300)}`);
     }
 
     return res.json();
@@ -131,17 +209,36 @@ export class VintedClient {
   async testConnection() {
     try {
       await this.refreshSession();
-      if (!this.userCookie) {
-        return { ok: true, authenticated: false, message: 'Session publique active (recherche uniquement)' };
+
+      if (!this.accessToken && !this.sessionCookie) {
+        return { ok: false, authenticated: false, message: 'Impossible de se connecter à Vinted' };
       }
-      const data = await this.apiGet('/api/v2/users/current');
-      const user = data.user || data;
-      return {
-        ok: true,
-        authenticated: true,
-        user: { id: user.id, login: user.login, photo: user.photo?.url },
-        message: `Connecté : ${user.login}`,
-      };
+
+      if (!this.userCookie) {
+        return {
+          ok: true,
+          authenticated: false,
+          message: `Session publique active${this.accessToken ? ' (token OK)' : ''} - recherche uniquement`,
+        };
+      }
+
+      // Test authenticated session
+      try {
+        const data = await this.apiGet('/api/v2/users/current');
+        const user = data.user || data;
+        return {
+          ok: true,
+          authenticated: true,
+          user: { id: user.id, login: user.login, photo: user.photo?.url },
+          message: `Connecté : ${user.login}`,
+        };
+      } catch {
+        return {
+          ok: true,
+          authenticated: false,
+          message: `Token OK mais cookies expirés - refaites l'extraction`,
+        };
+      }
     } catch (err) {
       return { ok: false, authenticated: false, message: err.message };
     }
