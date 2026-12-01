@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.3.0';
+export const APP_VERSION = '3.4.0';
 
 // Keys match the legacy searches.json "condition" values; ids are Vinted status ids.
 export const CONDITIONS = {

@@ -1,6 +1,7 @@
 import express from 'express';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   APP_VERSION, CONDITIONS, DOMAINS, INTERVAL_MIN, INTERVAL_MAX, DISCORD_INVITE_PERMISSIONS,
 } from './constants.js';
@@ -21,6 +22,46 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+const AUTH_MAX_FAILURES = 10;
+const AUTH_BLOCK_MS = 15 * 60_000;
+
+function sameSecret(a, b) {
+  const hash = (v) => createHash('sha256').update(String(v)).digest();
+  return timingSafeEqual(hash(a), hash(b));
+}
+
+// HTTP Basic auth (any user name) with a per-IP lockout after repeated failures.
+function passwordGate(password) {
+  const failures = new Map();
+  return (req, res, next) => {
+    const ip = req.socket.remoteAddress || 'inconnu';
+    const now = Date.now();
+    const entry = failures.get(ip);
+    if (entry?.blockedUntil > now) {
+      res.status(429).send('Trop de tentatives : réessayez dans 15 minutes.');
+      return;
+    }
+
+    const [scheme, encoded] = String(req.headers.authorization || '').split(' ');
+    if (scheme === 'Basic' && encoded) {
+      const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+      if (sameSecret(decoded.slice(decoded.indexOf(':') + 1), password)) {
+        failures.delete(ip);
+        next();
+        return;
+      }
+      if (failures.size > 1000) failures.clear();
+      // A lockout that has expired starts a fresh count.
+      const count = (entry && !entry.blockedUntil ? entry.count : 0) + 1;
+      failures.set(ip, { count, blockedUntil: count >= AUTH_MAX_FAILURES ? now + AUTH_BLOCK_MS : 0 });
+      if (count >= AUTH_MAX_FAILURES) log.warn(`Dashboard : ${count} mots de passe erronés depuis ${ip}, accès bloqué 15 minutes`);
+    }
+
+    res.set('WWW-Authenticate', 'Basic realm="HLM", charset="UTF-8"');
+    res.status(401).send('Mot de passe requis.');
+  };
 }
 
 const route = (handler) => (req, res, next) => {
@@ -77,12 +118,19 @@ function previewItem(item) {
   };
 }
 
-export function createServer({ store, service, port, host }) {
+export function createServer({ store, service, port, host, password = '' }) {
   const app = express();
   app.disable('x-powered-by');
 
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
+  if (!loopback && password.length < 8) {
+    return Promise.reject(new Error(
+      'Dashboard accessible depuis Internet sans mot de passe : définissez DASHBOARD_PASSWORD (8 caractères minimum)',
+    ));
+  }
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
+
+  if (password) app.use(passwordGate(password));
 
   // Blocks DNS-rebinding and cross-site requests from web pages opened in the same browser.
   app.use((req, res, next) => {

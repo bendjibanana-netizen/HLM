@@ -9,6 +9,11 @@ const log = createLogger('HLM');
 const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const DASHBOARD_URL = `http://localhost:${PORT}`;
+const PASSWORD = process.env.DASHBOARD_PASSWORD || '';
+const AUTOSTART_RETRY_MAX_MS = 5 * 60_000;
+
+let closing = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 process.on('unhandledRejection', (reason) => log.error(`Erreur non gérée : ${errorMessage(reason)}`));
 process.on('uncaughtException', (err) => log.error(`Exception non gérée : ${err?.stack || errorMessage(err)}`));
@@ -29,13 +34,31 @@ function flushSeenSafely() {
   }
 }
 
+// On a server the bot must come back by itself after a reboot, even if Discord is briefly unreachable.
+async function autoStart(service) {
+  log.info('Démarrage automatique activé');
+  let delay = 30_000;
+  while (!closing) {
+    try {
+      await service.start();
+      return;
+    } catch {
+      // service.start() already logged the reason.
+    }
+    if (service.state !== 'stopped' || store.missingDiscordSetup(store.getConfig())) return;
+    log.warn(`Nouvel essai de démarrage dans ${Math.round(delay / 1000)} s`);
+    await sleep(delay);
+    delay = Math.min(delay * 2, AUTOSTART_RETRY_MAX_MS);
+  }
+}
+
 async function main() {
   log.info(`HLM Bot Vinted v${APP_VERSION}`);
   const service = new BotService(store);
 
   let server;
   try {
-    server = await createServer({ store, service, port: PORT, host: HOST });
+    server = await createServer({ store, service, port: PORT, host: HOST, password: PASSWORD });
   } catch (err) {
     if (err?.code === 'EADDRINUSE') {
       log.error(`Le port ${PORT} est déjà utilisé : HLM est sûrement déjà lancé dans une autre fenêtre. Ouverture de ${DASHBOARD_URL}`);
@@ -48,14 +71,13 @@ async function main() {
   }
 
   log.success(`Dashboard prêt : ${DASHBOARD_URL}`);
+  if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
+    log.info(`Dashboard accessible depuis le réseau sur le port ${PORT}${PASSWORD ? ', protégé par mot de passe' : ''}`);
+  }
   openBrowser(DASHBOARD_URL);
 
-  if (store.getConfig().autoStart) {
-    log.info('Démarrage automatique activé');
-    service.start().catch(() => {});
-  }
+  if (store.getConfig().autoStart || process.env.HLM_AUTOSTART === '1') autoStart(service);
 
-  let closing = false;
   const shutdown = async () => {
     if (closing) return;
     closing = true;
