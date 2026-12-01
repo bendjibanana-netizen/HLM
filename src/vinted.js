@@ -1,4 +1,4 @@
-import { DEFAULT_DOMAIN } from './constants.js';
+import { DEFAULT_DOMAIN, domainCurrency } from './constants.js';
 import { conditionKeyFromLabel } from './matcher.js';
 import { createLogger } from './logger.js';
 
@@ -86,6 +86,9 @@ export class VintedClient {
   constructor(domain = DEFAULT_DOMAIN) {
     const host = String(domain).replace(/^www\./, '');
     this.domain = `www.${host}`;
+    // Without an explicit currency Vinted converts prices to the visitor's local one (USD for a US server).
+    this.currency = domainCurrency(this.domain);
+    this.currencyWarned = false;
     this.webOrigin = `https://www.${host}`;
     this.apiOrigin = `https://api.${host}`;
     this.statusFilterAccepted = true;
@@ -313,6 +316,7 @@ export class VintedClient {
       order: 'newest_first',
       page: String(page),
       per_page: String(perPage),
+      currency: this.currency,
     });
     if (priceMin !== null && priceMin !== undefined) params.set('price_from', String(priceMin));
     if (priceMax !== null && priceMax !== undefined) params.set('price_to', String(priceMax));
@@ -346,6 +350,11 @@ export class VintedClient {
       const item = this.normalizeItem(raw);
       if (item && !unique.has(item.id)) unique.set(item.id, item);
     }
+    const foreign = [...unique.values()].find((item) => item.currency !== this.currency);
+    if (foreign && !this.currencyWarned) {
+      this.currencyWarned = true;
+      log.warn(`Vinted renvoie les prix en ${foreign.currency} au lieu de ${this.currency} : les prix et filtres de prix sont dans cette devise`);
+    }
     const total = Number(data.pagination?.total_entries);
     return { items: [...unique.values()], total: Number.isFinite(total) ? total : null };
   }
@@ -375,7 +384,7 @@ export class VintedClient {
     const totalPrice = toAmount(raw.total_item_price);
     const currency = [raw.price, raw.total_item_price]
       .map((p) => (p && typeof p === 'object' ? text(p.currency_code) : ''))
-      .find(Boolean) || text(raw.currency) || 'EUR';
+      .find(Boolean) || text(raw.currency) || this.currency;
 
     const timestamp = Number(raw.photo?.high_resolution?.timestamp);
     const nowSeconds = Date.now() / 1000;

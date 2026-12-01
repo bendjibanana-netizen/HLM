@@ -234,7 +234,7 @@ export function createServer({ store, service, port, host, user = 'admin', passw
         await discordRequest(`/channels/${id}/messages`, token, {
           method: 'POST',
           body: {
-            content: `Message de test HLM : le bot peut publier dans ce salon (salon ${label}).`,
+            content: `Message de test Vinted BOT : le bot peut publier dans ce salon (salon ${label}).`,
             allowed_mentions: { parse: [] },
           },
           forbidden: "le bot n'a pas les permissions « Voir le salon » et « Envoyer des messages » dans ce salon",

@@ -5,7 +5,7 @@ import { BotService } from './src/service.js';
 import { createServer } from './src/server.js';
 import { createLogger, errorMessage } from './src/logger.js';
 
-const log = createLogger('HLM');
+const log = createLogger('Vinted BOT');
 const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const DASHBOARD_URL = `http://localhost:${PORT}`;
@@ -54,7 +54,7 @@ async function autoStart(service) {
 }
 
 async function main() {
-  log.info(`HLM Bot Vinted v${APP_VERSION}`);
+  log.info(`Vinted BOT v${APP_VERSION}`);
   const service = new BotService(store);
 
   let server;
@@ -62,7 +62,7 @@ async function main() {
     server = await createServer({ store, service, port: PORT, host: HOST, user: USER, password: PASSWORD });
   } catch (err) {
     if (err?.code === 'EADDRINUSE') {
-      log.error(`Le port ${PORT} est déjà utilisé : HLM est sûrement déjà lancé dans une autre fenêtre. Ouverture de ${DASHBOARD_URL}`);
+      log.error(`Le port ${PORT} est déjà utilisé  : Vinted BOT est sûrement déjà lancé dans une autre fenêtre. Ouverture de ${DASHBOARD_URL}`);
       openBrowser(DASHBOARD_URL);
     } else {
       log.error(`Impossible de lancer le dashboard : ${errorMessage(err)}`);

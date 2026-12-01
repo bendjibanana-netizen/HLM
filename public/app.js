@@ -47,7 +47,7 @@ async function api(method, path, body) {
   try {
     res = await fetch(`/api${path}`, init);
   } catch {
-    throw new Error('Le programme HLM ne répond pas : la fenêtre du bot est-elle toujours ouverte ?');
+    throw new Error('Vinted BOT ne répond pas : le programme est-il toujours lancé ?');
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
@@ -85,11 +85,26 @@ function formatNumber(value) {
 
 function formatMoney(amount, currency = 'EUR') {
   if (amount === null || amount === undefined) return '';
+  const digits = Number.isInteger(amount) ? 0 : 2;
   try {
-    return new Intl.NumberFormat('fr-FR', { style: 'currency', currency }).format(amount);
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: 2,
+    }).format(amount);
   } catch {
     return `${formatNumber(amount)} ${currency}`;
   }
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function icon(name, extraClass = '') {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', `icon ${extraClass}`.trim());
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
 }
 
 function plural(count, word) {
@@ -152,7 +167,7 @@ function renderBanner() {
     kind = 'info';
     message = 'Ajoutez votre première recherche avec le bouton « + Nouvelle recherche ».';
   }
-  banner.className = kind ? `banner layout-banner ${kind}` : 'banner layout-banner hidden';
+  banner.className = kind ? `banner ${kind}` : 'banner hidden';
   banner.textContent = message;
 }
 
@@ -186,7 +201,7 @@ function renderStatus() {
   pill.dataset.state = status.state;
   label.textContent = labels[status.state] ?? status.state;
   button.textContent = running ? 'Arrêter' : 'Démarrer';
-  button.className = `btn ${running ? 'btn-stop' : 'btn-primary'}`;
+  button.className = `btn ${running ? 'btn-danger' : 'btn-primary'}`;
   button.disabled = state.toggleBusy || status.state === 'starting' || status.state === 'stopping';
 
   const monitor = status.monitor;
@@ -258,46 +273,53 @@ function renderSearches() {
 }
 
 function searchRow(search) {
-  const tags = [h('span', { class: 'tag', text: priceLabel(search) })];
+  const tags = [];
+  if (search.priority) tags.push(h('span', { class: 'tag tag-priority' }, icon('star', 'icon-sm'), 'Prioritaire'));
+  if (!search.enabled) tags.push(h('span', { class: 'tag', text: 'En pause' }));
+  tags.push(h('span', { class: 'tag', text: priceLabel(search) }));
+  if (search.resalePrice !== null) tags.push(h('span', { class: 'tag', text: `Revente visée ${formatMoney(search.resalePrice)}` }));
   if (search.conditions.length) {
     tags.push(h('span', { class: 'tag', text: search.conditions.map((k) => state.conditions[k]?.label ?? k).join(', ') }));
   }
-  if (search.resalePrice !== null) tags.push(h('span', { class: 'tag', text: `Revente visée ${formatNumber(search.resalePrice)} €` }));
   if (search.exclude.length) tags.push(h('span', { class: 'tag', text: `Sans : ${search.exclude.join(', ')}` }));
   if (search.strict) tags.push(h('span', { class: 'tag', text: 'Titre strict' }));
 
-  const classes = ['search-row'];
+  const classes = ['scard'];
   if (!search.enabled) classes.push('paused');
   if (search.priority) classes.push('priority');
+  const starLabel = search.priority ? 'Retirer des prioritaires' : 'Marquer comme prioritaire';
 
-  return h('div', { class: classes.join(' ') },
-    h('label', { class: 'switch', title: search.enabled ? 'Mettre en pause' : 'Activer' },
-      h('input', {
-        type: 'checkbox',
-        checked: search.enabled,
-        'aria-label': search.enabled ? 'Mettre en pause' : 'Activer',
-        onchange: (e) => patchSearch(search, { enabled: e.target.checked }, e.target),
-      }),
-      h('span', { class: 'slider' })),
-    h('div', { class: 'search-main' },
-      h('div', { class: 'search-title' },
-        h('span', { text: searchLabel(search) }),
-        search.priority ? h('span', { class: 'tag priority', text: '★ Prioritaire' }) : null,
-        search.enabled ? null : h('span', { class: 'tag paused', text: 'En pause' })),
-      h('div', { class: 'search-meta' }, tags),
-      h('div', { class: 'search-stats', 'data-stats': search.id })),
-    h('div', { class: 'search-actions' },
+  return h('article', { class: classes.join(' ') },
+    h('div', { class: 'scard-head' },
+      h('label', { class: 'switch', title: search.enabled ? 'Mettre en pause' : 'Activer' },
+        h('input', {
+          type: 'checkbox',
+          checked: search.enabled,
+          'aria-label': search.enabled ? 'Mettre en pause' : 'Activer',
+          onchange: (e) => patchSearch(search, { enabled: e.target.checked }, e.target),
+        }),
+        h('span', { class: 'slider' })),
+      h('div', { class: 'scard-title', text: searchLabel(search) }),
       h('button', {
-        class: `btn star${search.priority ? ' on' : ''}`,
+        class: `icon-btn star${search.priority ? ' on' : ''}`,
         type: 'button',
-        title: search.priority ? 'Retirer des prioritaires' : 'Marquer comme prioritaire',
+        title: starLabel,
+        'aria-label': starLabel,
         'aria-pressed': String(search.priority),
-        text: '★',
         onclick: (e) => patchSearch(search, { priority: !search.priority }, e.currentTarget),
-      }),
-      h('button', { class: 'btn btn-sm', type: 'button', text: 'Aperçu', onclick: (e) => runPreview(search, e.currentTarget, search.id) }),
-      h('button', { class: 'btn btn-sm', type: 'button', text: 'Modifier', onclick: () => openSearchDialog(search) }),
-      h('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Supprimer', onclick: (e) => removeSearch(search, e.currentTarget) })));
+      }, icon('star'))),
+    h('div', { class: 'scard-tags' }, tags),
+    h('div', { class: 'search-stats', 'data-stats': search.id }),
+    h('div', { class: 'scard-actions' },
+      h('button', { class: 'btn btn-secondary', type: 'button', onclick: (e) => runPreview(search, e.currentTarget, search.id) }, icon('eye'), 'Aperçu'),
+      h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => openSearchDialog(search) }, icon('edit'), 'Modifier'),
+      h('button', {
+        class: 'icon-btn icon-btn-bordered danger',
+        type: 'button',
+        title: 'Supprimer',
+        'aria-label': 'Supprimer',
+        onclick: (e) => removeSearch(search, e.currentTarget),
+      }, icon('trash'))));
 }
 
 function replaceSearch(updated) {
@@ -452,7 +474,7 @@ async function submitSearchForm(event) {
 
 async function runPreview(search, button, savedId = null) {
   await withBusy(button, async () => {
-    const label = button.textContent;
+    const content = [...button.childNodes];
     button.textContent = 'Recherche…';
     try {
       const data = await api('POST', '/preview', search);
@@ -461,7 +483,7 @@ async function runPreview(search, button, savedId = null) {
     } catch (err) {
       toast(err.message, 'error', 7000);
     } finally {
-      button.textContent = label;
+      button.replaceChildren(...content);
     }
   });
 }
@@ -783,17 +805,23 @@ function connectLogs() {
 
 // ---------- Views & session ----------
 
+const VIEW_BY_HASH = { '#annonces': 'feed', '#recherches': 'searches', '#reglages': 'settings', '#configuration': 'searches' };
+const VIEW_IDS = { feed: 'view-feed', searches: 'view-searches', settings: 'view-settings' };
+
 function currentView() {
-  return window.location.hash === '#configuration' ? 'config' : 'feed';
+  return VIEW_BY_HASH[window.location.hash] ?? 'feed';
 }
 
 function showView() {
   const view = currentView();
-  $('view-feed').classList.toggle('hidden', view !== 'feed');
-  $('view-config').classList.toggle('hidden', view !== 'config');
-  for (const link of document.querySelectorAll('.view-link')) {
-    link.classList.toggle('active', link.dataset.view === view);
+  for (const [name, id] of Object.entries(VIEW_IDS)) $(id).classList.toggle('hidden', name !== view);
+  for (const link of document.querySelectorAll('.nav-item')) {
+    const active = link.dataset.view === view;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   }
+  window.scrollTo(0, 0);
   if (view === 'feed') {
     feed.unseen = 0;
     renderFeedBadge();
@@ -863,9 +891,10 @@ async function pollFeed() {
 }
 
 function renderFeedBadge() {
-  const badge = $('feed-badge');
-  badge.textContent = feed.unseen > 99 ? '99+' : String(feed.unseen);
-  badge.classList.toggle('hidden', feed.unseen === 0);
+  for (const badge of document.querySelectorAll('[data-badge]')) {
+    badge.textContent = feed.unseen > 99 ? '99+' : String(feed.unseen);
+    badge.classList.toggle('hidden', feed.unseen === 0);
+  }
 }
 
 function fillSelect(select, firstLabel, options) {
@@ -893,8 +922,8 @@ function refreshFeedOptions() {
   }
   for (const s of state.searches) if (searches.has(s.id)) searches.get(s.id).label = searchLabel(s);
   const byLabel = (a, b) => a.label.localeCompare(b.label, 'fr', { sensitivity: 'base' });
-  fillSelect($('ff-brand'), 'Toutes marques', [...brands.values()].sort(byLabel));
-  fillSelect($('ff-search'), 'Toutes recherches', [...searches.values()].sort(byLabel));
+  fillSelect($('ff-brand'), 'Toutes', [...brands.values()].sort(byLabel));
+  fillSelect($('ff-search'), 'Toutes', [...searches.values()].sort(byLabel));
 }
 
 function currentFilters() {
@@ -952,9 +981,14 @@ function renderFeed() {
   feed.fresh.clear();
 
   const total = feed.items.length;
-  $('feed-count').textContent = total
-    ? `${plural(list.length, 'annonce')} affichée${list.length > 1 ? 's' : ''} sur ${total}`
-    : '';
+  if (!total) $('feed-count').textContent = 'Les annonces trouvées par le bot, en direct.';
+  else if (list.length === total) $('feed-count').textContent = `${plural(total, 'annonce')}, mises à jour en direct`;
+  else $('feed-count').textContent = `${list.length} sur ${plural(total, 'annonce')}`;
+
+  const active = [filters.text, filters.search, filters.brand, filters.min, filters.max]
+    .filter((v) => v !== '' && v !== null).length + (filters.sort !== 'recent' ? 1 : 0);
+  $('filters-count').textContent = String(active);
+  $('filters-count').classList.toggle('hidden', active === 0);
   $('btn-clear-feed').classList.toggle('hidden', !total);
   const empty = $('feed-empty');
   empty.classList.toggle('hidden', list.length > 0 || !feed.loaded);
@@ -969,18 +1003,26 @@ function feedCard(item) {
   const photo = item.photos.find(isHttpsUrl);
   const resale = item.resale;
   const extra = [item.brand, item.size, item.condition].filter(Boolean).join(' · ');
+  const link = { href: url, target: '_blank', rel: 'noopener noreferrer' };
 
   let resaleRow = null;
   if (resale && resale.target !== null) {
-    resaleRow = h('div', { class: 'feed-resale', title: resale.market ? `${resale.market.count} annonces similaires : ${money(resale.market.low)} – ${money(resale.market.high)}` : '' },
-      h('span', { text: `Revente conseillée : ${money(resale.target)}` }),
-      resale.margin !== null
-        ? h('span', { class: `feed-margin ${resale.margin >= 0 ? 'up' : 'down'}`, text: `${resale.margin >= 0 ? '+' : '−'}${money(Math.abs(resale.margin))}` })
-        : null);
+    const range = resale.market ? `${resale.market.count} annonces similaires : ${money(resale.market.low)} – ${money(resale.market.high)}` : '';
+    resaleRow = h('div', { class: 'lcard-resale', title: range },
+      h('span', { class: 'lcard-resale-label', text: 'Revente conseillée' }),
+      h('div', { class: 'lcard-resale-row' },
+        h('b', { text: money(resale.target) }),
+        resale.margin !== null
+          ? h('span', {
+            class: `margin-chip ${resale.margin >= 0 ? 'up' : 'down'}`,
+            title: 'Marge estimée, hors frais de port',
+            text: `${resale.margin >= 0 ? '+' : '−'}${money(Math.abs(resale.margin))}`,
+          })
+          : null));
   }
 
-  return h('article', { class: `feed-card${item.priority ? ' priority' : ''}` },
-    h('a', { class: 'feed-photo', href: url, target: '_blank', rel: 'noopener noreferrer' },
+  return h('article', { class: `lcard${item.priority ? ' priority' : ''}` },
+    h('a', { class: 'lcard-media', ...link, tabindex: '-1', 'aria-hidden': 'true' },
       photo
         ? h('img', {
           src: photo,
@@ -990,25 +1032,24 @@ function feedCard(item) {
           onerror: (e) => e.currentTarget.replaceWith(h('div', { class: 'no-photo', text: 'Photo indisponible' })),
         })
         : h('div', { class: 'no-photo', text: 'Pas de photo' }),
-      item.priority ? h('span', { class: 'feed-star', text: '★ Prioritaire' }) : null,
-      item.photos.length > 1 ? h('span', { class: 'feed-photos-count', text: `${item.photos.length} photos` }) : null),
-    h('div', { class: 'feed-body' },
-      h('div', { class: 'feed-price-row' },
-        h('span', { class: 'feed-price', text: item.price !== null ? money(item.price) : 'Prix inconnu' }),
+      item.priority ? h('span', { class: 'lcard-badge' }, icon('star'), 'Prioritaire') : null),
+    h('div', { class: 'lcard-body' },
+      h('div', { class: 'lcard-price' },
+        h('strong', { text: item.price !== null ? money(item.price) : 'Prix inconnu' }),
         item.totalPrice !== null && item.price !== null && item.totalPrice > item.price
-          ? h('span', { class: 'feed-total', text: `${money(item.totalPrice)} avec protection` })
+          ? h('span', { class: 'lcard-total', text: `total ${money(item.totalPrice)}` })
           : null),
       resaleRow,
-      h('a', { class: 'feed-title', href: url, target: '_blank', rel: 'noopener noreferrer', text: item.title }),
-      extra ? h('div', { class: 'feed-extra', text: extra }) : null,
-      h('div', { class: 'feed-meta' },
+      h('a', { class: 'lcard-title', ...link, text: item.title }),
+      extra ? h('div', { class: 'lcard-extra', text: extra }) : null,
+      h('div', { class: 'lcard-meta' },
         h('span', { class: 'tag', text: item.searchLabel, title: item.searchLabel }),
-        h('span', { class: 'feed-time', 'data-time': item.postedAt, text: ago(item.postedAt) })),
-      h('div', { class: 'feed-actions' },
-        h('a', { class: 'btn btn-primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Voir sur Vinted' }),
-        isHttpsUrl(item.compareUrl)
-          ? h('a', { class: 'btn', href: item.compareUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Comparer' })
-          : null)));
+        h('span', { class: 'feed-time', 'data-time': item.postedAt, text: ago(item.postedAt) }))),
+    h('div', { class: 'lcard-actions' },
+      h('a', { class: 'btn btn-primary', ...link, text: 'Voir' }),
+      isHttpsUrl(item.compareUrl)
+        ? h('a', { class: 'btn btn-secondary', href: item.compareUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Comparer' })
+        : null));
 }
 
 function updateFeedTimes() {
@@ -1082,6 +1123,10 @@ function bindEvents() {
     renderFeed();
   });
   $('btn-clear-feed').addEventListener('click', clearFeed);
+  $('btn-filters').addEventListener('click', () => {
+    const open = $('feed-filters').classList.toggle('open');
+    $('btn-filters').setAttribute('aria-expanded', String(open));
+  });
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog').close());
   }
@@ -1094,7 +1139,7 @@ async function init() {
     data = await api('GET', '/bootstrap');
   } catch (err) {
     const banner = $('banner');
-    banner.className = 'banner layout-banner error';
+    banner.className = 'banner error';
     banner.textContent = err.message;
     return;
   }
@@ -1119,7 +1164,7 @@ async function init() {
 
   if (!window.location.hash) {
     const configured = state.config.discord.tokenSet && state.config.discord.channelId;
-    window.history.replaceState(null, '', configured ? '#annonces' : '#configuration');
+    window.history.replaceState(null, '', configured ? '#annonces' : '#reglages');
   }
   showView();
   await pollFeed();

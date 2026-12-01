@@ -1,6 +1,6 @@
 {
   "name": "hlm-vinted-bot",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "private": true,
   "type": "module",
   "description": "Surveille Vinted et envoie les nouvelles annonces sur Discord, avec un dashboard web local",

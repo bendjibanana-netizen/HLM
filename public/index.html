@@ -2,64 +2,117 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HLM · Bot Vinted</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2309b1ba'/%3E%3Ctext x='16' y='22' font-family='Arial' font-size='14' font-weight='700' text-anchor='middle' fill='%23fff'%3EH%3C/text%3E%3C/svg%3E">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+  <title>Vinted BOT</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230a8a91'/%3E%3Ctext x='16' y='22.5' font-family='Arial' font-size='17' font-weight='700' text-anchor='middle' fill='%23fff'%3EV%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">HLM</span>
-      <span class="brand-sub">Vinted → Discord <span id="app-version" class="muted"></span></span>
-    </div>
-    <nav class="views-nav" aria-label="Pages">
-      <a href="#annonces" class="view-link" data-view="feed">Annonces <span id="feed-badge" class="new-badge hidden"></span></a>
-      <a href="#configuration" class="view-link" data-view="config">Configuration</a>
-    </nav>
-    <div class="topbar-actions">
-      <span id="bot-pill" class="pill" data-state="stopped"><span class="dot"></span><span id="bot-pill-text">Arrêté</span></span>
-      <button id="btn-toggle" class="btn btn-primary" type="button" disabled>Démarrer</button>
-      <button id="btn-logout" class="btn btn-icon hidden" type="button" title="Déconnexion" aria-label="Déconnexion">⏻</button>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M7 6.8a7.5 7.5 0 1 0 10 0"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6L12 16.6l-5 2.6.9-5.6-4-3.9 5.6-.8Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4.5V11h-6.5"/></symbol>
+  </svg>
+
+  <header class="appbar">
+    <div class="appbar-inner">
+      <a class="wordmark" href="#annonces" aria-label="Vinted BOT, accueil">
+        <span class="wordmark-mark" aria-hidden="true">V</span>
+        <span>Vinted BOT</span>
+      </a>
+      <nav class="topnav" aria-label="Navigation principale">
+        <a href="#annonces" class="nav-item" data-view="feed">Annonces <span class="nav-badge hidden" data-badge></span></a>
+        <a href="#recherches" class="nav-item" data-view="searches">Recherches</a>
+        <a href="#reglages" class="nav-item" data-view="settings">Réglages</a>
+      </nav>
+      <div class="appbar-actions">
+        <span id="bot-pill" class="status" data-state="stopped"><span class="status-dot"></span><span id="bot-pill-text">Arrêté</span></span>
+        <button id="btn-toggle" class="btn btn-primary" type="button" disabled>Démarrer</button>
+        <button id="btn-logout" class="icon-btn hidden" type="button" aria-label="Déconnexion" title="Déconnexion"><svg class="icon"><use href="#i-power"/></svg></button>
+      </div>
     </div>
   </header>
 
-  <div id="banner" class="banner layout-banner hidden" role="status"></div>
+  <div id="banner" class="banner hidden" role="status"></div>
 
-  <main class="layout hidden" id="view-feed">
-    <section class="card feed-toolbar">
-      <div class="feed-tabs" role="tablist" aria-label="Affichage">
-        <button class="feed-tab active" type="button" role="tab" data-tab="all">Toutes <span class="count" id="count-all">0</span></button>
-        <button class="feed-tab" type="button" role="tab" data-tab="priority">★ Prioritaires <span class="count" id="count-priority">0</span></button>
-        <button class="feed-tab" type="button" role="tab" data-tab="margin">Meilleures marges <span class="count" id="count-margin">0</span></button>
+  <!-- Annonces -->
+  <main id="view-feed" class="page hidden">
+    <div class="page-head">
+      <div>
+        <h1>Annonces</h1>
+        <p id="feed-count" class="page-sub">Les annonces trouvées par le bot, en direct.</p>
       </div>
-      <div class="feed-filters">
-        <input id="ff-text" type="search" placeholder="Rechercher dans les titres" aria-label="Rechercher dans les titres">
-        <select id="ff-search" aria-label="Recherche"><option value="">Toutes recherches</option></select>
-        <select id="ff-brand" aria-label="Marque"><option value="">Toutes marques</option></select>
+      <button id="btn-filters" class="btn btn-secondary filters-toggle" type="button" aria-expanded="false" aria-controls="feed-filters">
+        <svg class="icon"><use href="#i-filter"/></svg> Filtres <span id="filters-count" class="count-pill hidden"></span>
+      </button>
+    </div>
+
+    <div class="segmented" role="tablist" aria-label="Affichage">
+      <button class="feed-tab active" type="button" role="tab" aria-selected="true" data-tab="all">Toutes <span class="count" id="count-all">0</span></button>
+      <button class="feed-tab" type="button" role="tab" aria-selected="false" data-tab="priority"><svg class="icon icon-sm"><use href="#i-star"/></svg> Prioritaires <span class="count" id="count-priority">0</span></button>
+      <button class="feed-tab" type="button" role="tab" aria-selected="false" data-tab="margin">Meilleures marges <span class="count" id="count-margin">0</span></button>
+    </div>
+
+    <section id="feed-filters" class="filters" aria-label="Filtres">
+      <div class="field filters-text">
+        <label for="ff-text">Dans le titre</label>
+        <input id="ff-text" type="search" placeholder="Ex : doudoune noire">
+      </div>
+      <div class="field">
+        <label for="ff-search">Recherche</label>
+        <select id="ff-search"><option value="">Toutes</option></select>
+      </div>
+      <div class="field">
+        <label for="ff-brand">Marque</label>
+        <select id="ff-brand"><option value="">Toutes</option></select>
+      </div>
+      <div class="field">
+        <label for="ff-min">Prix (€)</label>
         <div class="price-range">
-          <input id="ff-min" type="number" min="0" step="1" inputmode="decimal" placeholder="Min €" aria-label="Prix minimum">
-          <span class="muted">–</span>
-          <input id="ff-max" type="number" min="0" step="1" inputmode="decimal" placeholder="Max €" aria-label="Prix maximum">
+          <input id="ff-min" type="number" min="0" step="1" inputmode="decimal" placeholder="Min" aria-label="Prix minimum">
+          <span aria-hidden="true">–</span>
+          <input id="ff-max" type="number" min="0" step="1" inputmode="decimal" placeholder="Max" aria-label="Prix maximum">
         </div>
-        <select id="ff-sort" aria-label="Trier">
+      </div>
+      <div class="field">
+        <label for="ff-sort">Trier par</label>
+        <select id="ff-sort">
           <option value="recent">Plus récentes</option>
           <option value="margin">Meilleure marge</option>
           <option value="price-asc">Prix croissant</option>
           <option value="price-desc">Prix décroissant</option>
         </select>
-        <button id="ff-reset" class="btn btn-sm" type="button">Réinitialiser</button>
+      </div>
+      <div class="filters-actions">
+        <button id="ff-reset" class="btn btn-secondary" type="button">Réinitialiser</button>
+        <button id="btn-clear-feed" class="btn btn-ghost btn-danger-text" type="button">Vider la liste</button>
       </div>
     </section>
-    <div class="feed-summary">
-      <span id="feed-count" class="muted"></span>
-      <button id="btn-clear-feed" class="btn btn-sm btn-danger" type="button">Vider la liste</button>
-    </div>
+
     <div id="feed-list" class="feed-grid"></div>
     <div id="feed-empty" class="empty hidden"></div>
   </main>
 
-  <main class="layout hidden" id="view-config">
+  <!-- Recherches -->
+  <main id="view-searches" class="page hidden">
+    <div class="page-head">
+      <div>
+        <h1>Recherches</h1>
+        <p class="page-sub">Chaque nouvelle annonce correspondante est envoyée sur Discord et dans Annonces.</p>
+      </div>
+      <button id="btn-new-search" class="btn btn-primary" type="button"><svg class="icon"><use href="#i-plus"/></svg> Nouvelle recherche</button>
+    </div>
 
     <section class="stats" aria-label="Statistiques">
       <div class="stat"><span class="stat-value" id="stat-posted">0</span><span class="stat-label">Annonces envoyées</span></div>
@@ -68,76 +121,71 @@
       <div class="stat"><span class="stat-value" id="stat-next">—</span><span class="stat-label">Prochain scan</span></div>
     </section>
 
-    <section class="card">
-      <div class="card-header">
-        <div>
-          <h2>Recherches</h2>
-          <p class="card-sub">Chaque nouvelle annonce correspondante est envoyée sur Discord. ★ = salon prioritaire.</p>
-        </div>
-        <button id="btn-new-search" class="btn btn-primary" type="button">+ Nouvelle recherche</button>
-      </div>
-      <div id="search-list" class="search-list"></div>
-    </section>
+    <div id="search-list" class="search-list"></div>
+  </main>
 
-    <div class="grid-2">
+  <!-- Réglages -->
+  <main id="view-settings" class="page hidden">
+    <div class="page-head">
+      <div>
+        <h1>Réglages</h1>
+        <p class="page-sub">Connexion à Discord et fonctionnement du bot.</p>
+      </div>
+    </div>
+
+    <div class="settings-grid">
       <section class="card" id="card-discord">
-        <div class="card-header">
-          <div>
-            <h2>Discord</h2>
-            <p class="card-sub" id="discord-summary">Non configuré</p>
-          </div>
+        <div class="card-head">
+          <h2>Discord</h2>
+          <p class="card-sub" id="discord-summary">Non configuré</p>
         </div>
         <div class="card-body">
           <div class="field">
             <label for="discord-token">Token du bot</label>
             <div class="input-row">
               <input id="discord-token" type="password" autocomplete="off" spellcheck="false" placeholder="Collez le token de votre bot">
-              <button id="btn-verify" class="btn" type="button">Vérifier</button>
+              <button id="btn-verify" class="btn btn-secondary" type="button">Vérifier</button>
             </div>
-            <small>
-              <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Portail développeur Discord</a>
-              → votre application → Bot → Reset Token.
-            </small>
+            <small><a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Portail développeur Discord</a> → votre application → Bot → Reset Token.</small>
           </div>
 
-          <div id="invite-box" class="invite hidden">
-            <span>Le bot doit être invité sur votre serveur :</span>
+          <div id="invite-box" class="note hidden">
+            <span>Le bot doit être invité sur votre serveur Discord.</span>
             <a id="invite-link" class="btn btn-discord" href="#" target="_blank" rel="noopener noreferrer">Inviter le bot</a>
           </div>
 
           <div class="field">
             <label for="discord-guild">Serveur</label>
             <div class="input-row">
-              <select id="discord-guild"><option value="">— Vérifiez d'abord le token —</option></select>
-              <button id="btn-refresh-guilds" class="btn btn-icon" type="button" title="Actualiser la liste" aria-label="Actualiser la liste">↻</button>
+              <select id="discord-guild"><option value="">Vérifiez d'abord le token</option></select>
+              <button id="btn-refresh-guilds" class="icon-btn icon-btn-bordered" type="button" title="Actualiser la liste" aria-label="Actualiser la liste"><svg class="icon"><use href="#i-refresh"/></svg></button>
             </div>
           </div>
           <div class="field">
-            <label for="discord-channel">Salon principal (toutes les annonces)</label>
+            <label for="discord-channel">Salon principal</label>
             <select id="discord-channel"><option value="">—</option></select>
+            <small>Toutes les annonces y sont envoyées.</small>
           </div>
           <div class="field">
-            <label for="discord-priority-channel">Salon prioritaire (bonnes affaires)</label>
+            <label for="discord-priority-channel">Salon prioritaire</label>
             <select id="discord-priority-channel"><option value="">Aucun</option></select>
-            <small>Les recherches marquées ★ y sont envoyées, pour les repérer sans scroller.</small>
+            <small>Pour les recherches marquées ★ (bonnes affaires).</small>
           </div>
           <label class="check">
             <input id="discord-ping" type="checkbox">
             <span>Mentionner <code>@here</code> pour chaque annonce prioritaire</span>
           </label>
           <div class="card-actions">
-            <button id="btn-test-discord" class="btn" type="button">Envoyer un message de test</button>
+            <button id="btn-test-discord" class="btn btn-secondary" type="button">Envoyer un test</button>
             <button id="btn-save-discord" class="btn btn-primary" type="button">Enregistrer</button>
           </div>
         </div>
       </section>
 
       <section class="card" id="card-settings">
-        <div class="card-header">
-          <div>
-            <h2>Paramètres</h2>
-            <p class="card-sub">Appliqués immédiatement, même bot démarré.</p>
-          </div>
+        <div class="card-head">
+          <h2>Bot</h2>
+          <p class="card-sub">Appliqué immédiatement, même bot démarré.</p>
         </div>
         <div class="card-body">
           <div class="field">
@@ -151,11 +199,11 @@
           </div>
           <label class="check">
             <input id="setting-resale" type="checkbox">
-            <span>Estimer le prix de revente en comparant avec les annonces similaires en ligne <span class="muted">(2 requêtes Vinted de plus par recherche toutes les 30 min)</span></span>
+            <span>Estimer le prix de revente <small class="muted">(compare avec les annonces similaires en ligne)</small></span>
           </label>
           <label class="check">
             <input id="setting-autostart" type="checkbox">
-            <span>Démarrer le bot automatiquement au lancement du programme</span>
+            <span>Démarrer le bot automatiquement au lancement</span>
           </label>
           <div class="card-actions">
             <button id="btn-save-settings" class="btn btn-primary" type="button">Enregistrer</button>
@@ -165,27 +213,35 @@
     </div>
 
     <section class="card">
-      <div class="card-header">
+      <div class="card-head card-head-row">
         <div>
           <h2>Activité</h2>
           <p class="card-sub">Journal en direct du bot.</p>
         </div>
-        <button id="btn-clear-logs" class="btn" type="button">Effacer</button>
+        <button id="btn-clear-logs" class="btn btn-ghost" type="button">Effacer</button>
       </div>
       <div id="log-list" class="log-list" aria-live="polite"></div>
     </section>
+
+    <p class="app-footer">Vinted BOT <span id="app-version"></span></p>
   </main>
+
+  <nav class="bottomnav" aria-label="Navigation">
+    <a href="#annonces" class="nav-item" data-view="feed"><span class="nav-icon"><svg class="icon"><use href="#i-grid"/></svg><span class="nav-badge hidden" data-badge></span></span>Annonces</a>
+    <a href="#recherches" class="nav-item" data-view="searches"><span class="nav-icon"><svg class="icon"><use href="#i-search"/></svg></span>Recherches</a>
+    <a href="#reglages" class="nav-item" data-view="settings"><span class="nav-icon"><svg class="icon"><use href="#i-settings"/></svg></span>Réglages</a>
+  </nav>
 
   <dialog id="search-dialog" class="dialog">
     <form id="search-form" method="dialog" novalidate>
-      <div class="dialog-header">
+      <div class="dialog-head">
         <h3 id="search-dialog-title">Nouvelle recherche</h3>
-        <button class="btn btn-icon" type="button" data-close aria-label="Fermer">✕</button>
+        <button class="icon-btn" type="button" data-close aria-label="Fermer"><svg class="icon"><use href="#i-close"/></svg></button>
       </div>
       <div class="dialog-body">
         <div class="field-row">
           <div class="field">
-            <label for="f-brands">Marque(s) <span class="muted">— facultatif</span></label>
+            <label for="f-brands">Marque(s)</label>
             <input id="f-brands" type="text" maxlength="200" list="brand-suggestions" autocomplete="off" placeholder="Ex : Zara">
           </div>
           <div class="field">
@@ -193,7 +249,7 @@
             <input id="f-query" type="text" maxlength="120" placeholder="Ex : Doudoune">
           </div>
         </div>
-        <small class="muted">Marque + mots-clés = uniquement cette marque (ex : Zara + Doudoune → seulement les doudounes Zara). Plusieurs marques : séparez-les par des virgules.</small>
+        <p class="hint">Zara + Doudoune = uniquement les doudounes Zara. Plusieurs marques : séparez-les par des virgules.</p>
         <div class="field-row">
           <div class="field">
             <label for="f-price-min">Prix min (€)</label>
@@ -206,49 +262,47 @@
         </div>
         <div class="field">
           <label for="f-resale">Prix de revente visé (€) <span class="muted">— facultatif</span></label>
-          <input id="f-resale" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Vide = estimé automatiquement d'après les annonces similaires">
-          <small>Sert à calculer la marge affichée sur Discord.</small>
+          <input id="f-resale" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Vide = estimé automatiquement">
         </div>
         <fieldset class="field">
-          <legend>États acceptés <span class="muted">(aucun coché = tous)</span></legend>
+          <legend>États acceptés <span class="muted">— aucun coché = tous</span></legend>
           <div id="f-conditions" class="chips"></div>
         </fieldset>
         <div class="field">
-          <label for="f-exclude">Mots à exclure <span class="muted">(séparés par des virgules)</span></label>
+          <label for="f-exclude">Mots à exclure <span class="muted">— séparés par des virgules</span></label>
           <input id="f-exclude" type="text" placeholder="Ex : lot, enfant, contrefaçon">
         </div>
         <label class="check">
           <input id="f-strict" type="checkbox">
-          <span>Tous les mots-clés doivent figurer dans le titre <span class="muted">(recommandé : écarte les annonces hors sujet)</span></span>
+          <span>Tous les mots-clés doivent être dans le titre <small class="muted">(recommandé)</small></span>
         </label>
         <label class="check">
           <input id="f-priority" type="checkbox">
-          <span>★ Prioritaire : envoyer dans le salon des bonnes affaires</span>
+          <span>Prioritaire : envoyer dans le salon des bonnes affaires</span>
         </label>
         <p id="search-form-error" class="form-error hidden" role="alert"></p>
       </div>
-      <div class="dialog-footer">
-        <button id="btn-form-preview" class="btn" type="button">Aperçu</button>
+      <div class="dialog-foot">
+        <button id="btn-form-preview" class="btn btn-secondary" type="button">Aperçu</button>
         <span class="spacer"></span>
-        <button class="btn" type="button" data-close>Annuler</button>
+        <button class="btn btn-ghost" type="button" data-close>Annuler</button>
         <button id="btn-form-save" class="btn btn-primary" type="submit">Enregistrer</button>
       </div>
     </form>
   </dialog>
 
   <dialog id="preview-dialog" class="dialog dialog-wide">
-    <div class="dialog-header">
+    <div class="dialog-head">
       <h3 id="preview-title">Aperçu</h3>
-      <button class="btn btn-icon" type="button" data-close aria-label="Fermer">✕</button>
+      <button class="icon-btn" type="button" data-close aria-label="Fermer"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
     <div class="dialog-body">
       <p id="preview-summary" class="muted"></p>
-      <div id="preview-market" class="market hidden"></div>
+      <div id="preview-market" class="note hidden"></div>
       <div id="preview-grid" class="preview-grid"></div>
     </div>
-    <div id="preview-footer" class="dialog-footer hidden">
-      <span class="muted">Ces annonces étaient déjà en ligne : le bot n'envoie que les nouvelles. Vous pouvez les envoyer maintenant.</span>
-      <span class="spacer"></span>
+    <div id="preview-footer" class="dialog-foot hidden">
+      <span class="muted dialog-foot-text">Déjà en ligne : le bot n'envoie que les nouvelles. Vous pouvez les envoyer maintenant.</span>
       <button id="btn-push" class="btn btn-primary" type="button">Envoyer sur Discord</button>
     </div>
   </dialog>
@@ -316,6 +370,9 @@
     <option value="Cyrillus"></option>
     <option value="Kiabi"></option>
     <option value="Shein"></option>
+    <option value="Lego"></option>
+    <option value="Nintendo"></option>
+    <option value="PlayStation"></option>
   </datalist>
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
