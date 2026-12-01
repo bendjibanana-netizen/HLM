@@ -51,6 +51,10 @@ async function api(method, path, body) {
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
+  if (res.status === 401 && data?.login) {
+    window.location.replace('/login.html');
+    throw new Error(data.error);
+  }
   if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
   return data;
 }
@@ -148,7 +152,7 @@ function renderBanner() {
     kind = 'info';
     message = 'Ajoutez votre première recherche avec le bouton « + Nouvelle recherche ».';
   }
-  banner.className = kind ? `banner ${kind}` : 'banner hidden';
+  banner.className = kind ? `banner layout-banner ${kind}` : 'banner layout-banner hidden';
   banner.textContent = message;
 }
 
@@ -777,6 +781,254 @@ function connectLogs() {
   };
 }
 
+// ---------- Views & session ----------
+
+function currentView() {
+  return window.location.hash === '#configuration' ? 'config' : 'feed';
+}
+
+function showView() {
+  const view = currentView();
+  $('view-feed').classList.toggle('hidden', view !== 'feed');
+  $('view-config').classList.toggle('hidden', view !== 'config');
+  for (const link of document.querySelectorAll('.view-link')) {
+    link.classList.toggle('active', link.dataset.view === view);
+  }
+  if (view === 'feed') {
+    feed.unseen = 0;
+    renderFeedBadge();
+    renderFeed();
+  }
+}
+
+async function logout() {
+  try {
+    await api('POST', '/logout');
+  } finally {
+    window.location.replace('/login.html');
+  }
+}
+
+// ---------- Listings feed ----------
+
+const feed = {
+  items: [],
+  seq: 0,
+  loaded: false,
+  tab: 'all',
+  unseen: 0,
+  cards: new Map(),
+  fresh: new Set(),
+};
+
+const normalize = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+function numberOrNull(value) {
+  if (value === '' || value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+async function pollFeed() {
+  let data;
+  try {
+    data = await api('GET', `/feed?after=${feed.seq}`);
+  } catch {
+    return;
+  }
+  if (data.seq < feed.seq) {
+    // The feed file was reset on the server: reload everything.
+    Object.assign(feed, { items: [], seq: 0, loaded: false });
+    feed.cards.clear();
+    await pollFeed();
+    return;
+  }
+  const firstLoad = !feed.loaded;
+  feed.seq = data.seq;
+  feed.loaded = true;
+  if (data.items.length) {
+    feed.items = [...data.items, ...feed.items].slice(0, 500);
+    if (!firstLoad) {
+      for (const item of data.items) feed.fresh.add(item.seq);
+      if (currentView() !== 'feed') feed.unseen += data.items.length;
+    }
+  } else if (!firstLoad) {
+    return;
+  }
+  const kept = new Set(feed.items.map((i) => i.seq));
+  for (const seq of feed.cards.keys()) if (!kept.has(seq)) feed.cards.delete(seq);
+  renderFeedBadge();
+  refreshFeedOptions();
+  renderFeed();
+}
+
+function renderFeedBadge() {
+  const badge = $('feed-badge');
+  badge.textContent = feed.unseen > 99 ? '99+' : String(feed.unseen);
+  badge.classList.toggle('hidden', feed.unseen === 0);
+}
+
+function fillSelect(select, firstLabel, options) {
+  const wanted = select.value;
+  select.replaceChildren(
+    h('option', { value: '', text: firstLabel }),
+    ...options.map((o) => h('option', { value: o.value, text: `${o.label} (${o.count})` })),
+  );
+  select.value = options.some((o) => o.value === wanted) ? wanted : '';
+}
+
+function refreshFeedOptions() {
+  const brands = new Map();
+  const searches = new Map();
+  for (const item of feed.items) {
+    const key = normalize(item.brand);
+    if (key) {
+      const brand = brands.get(key) ?? { value: key, label: item.brand.trim(), count: 0 };
+      brand.count += 1;
+      brands.set(key, brand);
+    }
+    const search = searches.get(item.searchId) ?? { value: item.searchId, label: item.searchLabel, count: 0 };
+    search.count += 1;
+    searches.set(item.searchId, search);
+  }
+  for (const s of state.searches) if (searches.has(s.id)) searches.get(s.id).label = searchLabel(s);
+  const byLabel = (a, b) => a.label.localeCompare(b.label, 'fr', { sensitivity: 'base' });
+  fillSelect($('ff-brand'), 'Toutes marques', [...brands.values()].sort(byLabel));
+  fillSelect($('ff-search'), 'Toutes recherches', [...searches.values()].sort(byLabel));
+}
+
+function currentFilters() {
+  return {
+    text: normalize($('ff-text').value),
+    search: $('ff-search').value,
+    brand: $('ff-brand').value,
+    min: numberOrNull($('ff-min').value),
+    max: numberOrNull($('ff-max').value),
+    sort: $('ff-sort').value,
+  };
+}
+
+function filterFeed(items, filters, tab) {
+  return items.filter((item) => {
+    if (tab === 'priority' && !item.priority) return false;
+    if (tab === 'margin' && !(item.resale?.margin > 0)) return false;
+    if (filters.search && item.searchId !== filters.search) return false;
+    if (filters.brand && normalize(item.brand) !== filters.brand) return false;
+    if (filters.min !== null && !(item.price >= filters.min)) return false;
+    if (filters.max !== null && !(item.price !== null && item.price <= filters.max)) return false;
+    if (filters.text && !normalize(`${item.title} ${item.brand}`).includes(filters.text)) return false;
+    return true;
+  });
+}
+
+function sortFeed(items, sort) {
+  const value = (n, fallback) => (n === null || n === undefined ? fallback : n);
+  const list = [...items];
+  if (sort === 'margin') list.sort((a, b) => value(b.resale?.margin, -Infinity) - value(a.resale?.margin, -Infinity));
+  else if (sort === 'price-asc') list.sort((a, b) => value(a.price, Infinity) - value(b.price, Infinity));
+  else if (sort === 'price-desc') list.sort((a, b) => value(b.price, -Infinity) - value(a.price, -Infinity));
+  return list;
+}
+
+function renderFeed() {
+  if (currentView() !== 'feed') return;
+  const filters = currentFilters();
+  for (const tab of ['all', 'priority', 'margin']) {
+    $(`count-${tab}`).textContent = filterFeed(feed.items, filters, tab).length;
+  }
+  const sort = feed.tab === 'margin' && filters.sort === 'recent' ? 'margin' : filters.sort;
+  const list = sortFeed(filterFeed(feed.items, filters, feed.tab), sort);
+
+  const cards = list.map((item) => {
+    let card = feed.cards.get(item.seq);
+    if (!card) {
+      card = feedCard(item);
+      feed.cards.set(item.seq, card);
+    }
+    card.classList.toggle('fresh', feed.fresh.has(item.seq));
+    return card;
+  });
+  $('feed-list').replaceChildren(...cards);
+  feed.fresh.clear();
+
+  const total = feed.items.length;
+  $('feed-count').textContent = total
+    ? `${plural(list.length, 'annonce')} affichée${list.length > 1 ? 's' : ''} sur ${total}`
+    : '';
+  $('btn-clear-feed').classList.toggle('hidden', !total);
+  const empty = $('feed-empty');
+  empty.classList.toggle('hidden', list.length > 0 || !feed.loaded);
+  empty.textContent = total
+    ? 'Aucune annonce ne correspond à ces filtres.'
+    : 'Aucune annonce pour le moment. Dès que le bot trouve une nouvelle annonce, elle apparaît ici en direct (et sur Discord).';
+}
+
+function feedCard(item) {
+  const money = (n) => formatMoney(n, item.currency);
+  const url = isHttpsUrl(item.url) ? item.url : '#';
+  const photo = item.photos.find(isHttpsUrl);
+  const resale = item.resale;
+  const extra = [item.brand, item.size, item.condition].filter(Boolean).join(' · ');
+
+  let resaleRow = null;
+  if (resale && resale.target !== null) {
+    resaleRow = h('div', { class: 'feed-resale', title: resale.market ? `${resale.market.count} annonces similaires : ${money(resale.market.low)} – ${money(resale.market.high)}` : '' },
+      h('span', { text: `Revente conseillée : ${money(resale.target)}` }),
+      resale.margin !== null
+        ? h('span', { class: `feed-margin ${resale.margin >= 0 ? 'up' : 'down'}`, text: `${resale.margin >= 0 ? '+' : '−'}${money(Math.abs(resale.margin))}` })
+        : null);
+  }
+
+  return h('article', { class: `feed-card${item.priority ? ' priority' : ''}` },
+    h('a', { class: 'feed-photo', href: url, target: '_blank', rel: 'noopener noreferrer' },
+      photo
+        ? h('img', {
+          src: photo,
+          alt: '',
+          loading: 'lazy',
+          referrerpolicy: 'no-referrer',
+          onerror: (e) => e.currentTarget.replaceWith(h('div', { class: 'no-photo', text: 'Photo indisponible' })),
+        })
+        : h('div', { class: 'no-photo', text: 'Pas de photo' }),
+      item.priority ? h('span', { class: 'feed-star', text: '★ Prioritaire' }) : null,
+      item.photos.length > 1 ? h('span', { class: 'feed-photos-count', text: `${item.photos.length} photos` }) : null),
+    h('div', { class: 'feed-body' },
+      h('div', { class: 'feed-price-row' },
+        h('span', { class: 'feed-price', text: item.price !== null ? money(item.price) : 'Prix inconnu' }),
+        item.totalPrice !== null && item.price !== null && item.totalPrice > item.price
+          ? h('span', { class: 'feed-total', text: `${money(item.totalPrice)} avec protection` })
+          : null),
+      resaleRow,
+      h('a', { class: 'feed-title', href: url, target: '_blank', rel: 'noopener noreferrer', text: item.title }),
+      extra ? h('div', { class: 'feed-extra', text: extra }) : null,
+      h('div', { class: 'feed-meta' },
+        h('span', { class: 'tag', text: item.searchLabel, title: item.searchLabel }),
+        h('span', { class: 'feed-time', 'data-time': item.postedAt, text: ago(item.postedAt) })),
+      h('div', { class: 'feed-actions' },
+        h('a', { class: 'btn btn-primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Voir sur Vinted' }),
+        isHttpsUrl(item.compareUrl)
+          ? h('a', { class: 'btn', href: item.compareUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Comparer' })
+          : null)));
+}
+
+function updateFeedTimes() {
+  for (const el of document.querySelectorAll('.feed-time')) el.textContent = ago(el.dataset.time);
+}
+
+async function clearFeed() {
+  if (!window.confirm('Vider la liste des annonces ? (Discord n\'est pas modifié)')) return;
+  try {
+    await api('DELETE', '/feed');
+    feed.items = [];
+    feed.cards.clear();
+    refreshFeedOptions();
+    renderFeed();
+    toast('Liste vidée');
+  } catch (err) {
+    toast(err.message, 'error', 6000);
+  }
+}
+
 // ---------- Init ----------
 
 function bindEvents() {
@@ -809,6 +1061,27 @@ function bindEvents() {
   $('btn-push').addEventListener('click', pushCurrent);
   $('btn-save-settings').addEventListener('click', saveSettings);
   $('btn-clear-logs').addEventListener('click', () => $('log-list').replaceChildren());
+  window.addEventListener('hashchange', showView);
+  $('btn-logout').addEventListener('click', logout);
+  for (const tab of document.querySelectorAll('.feed-tab')) {
+    tab.addEventListener('click', () => {
+      feed.tab = tab.dataset.tab;
+      for (const other of document.querySelectorAll('.feed-tab')) {
+        other.classList.toggle('active', other === tab);
+        other.setAttribute('aria-selected', String(other === tab));
+      }
+      renderFeed();
+    });
+  }
+  for (const id of ['ff-text', 'ff-search', 'ff-brand', 'ff-min', 'ff-max', 'ff-sort']) {
+    $(id).addEventListener('input', renderFeed);
+  }
+  $('ff-reset').addEventListener('click', () => {
+    for (const id of ['ff-text', 'ff-search', 'ff-brand', 'ff-min', 'ff-max']) $(id).value = '';
+    $('ff-sort').value = 'recent';
+    renderFeed();
+  });
+  $('btn-clear-feed').addEventListener('click', clearFeed);
   for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog').close());
   }
@@ -821,7 +1094,7 @@ async function init() {
     data = await api('GET', '/bootstrap');
   } catch (err) {
     const banner = $('banner');
-    banner.className = 'banner error';
+    banner.className = 'banner layout-banner error';
     banner.textContent = err.message;
     return;
   }
@@ -832,12 +1105,26 @@ async function init() {
   state.domains = data.domains;
   state.limits = data.limits;
   $('app-version').textContent = `v${data.version}`;
+  if (data.auth.enabled) {
+    const logout = $('btn-logout');
+    logout.classList.remove('hidden');
+    logout.title = `Déconnexion (${data.auth.user})`;
+  }
 
   renderConditionChips();
   renderDiscord();
   renderSettings();
   renderSearches();
   connectLogs();
+
+  if (!window.location.hash) {
+    const configured = state.config.discord.tokenSet && state.config.discord.channelId;
+    window.history.replaceState(null, '', configured ? '#annonces' : '#configuration');
+  }
+  showView();
+  await pollFeed();
+  setInterval(pollFeed, 4000);
+  setInterval(updateFeedTimes, 30_000);
 
   await refreshStatus();
   setInterval(refreshStatus, 3000);

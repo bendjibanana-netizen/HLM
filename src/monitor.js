@@ -1,6 +1,7 @@
 import { VintedClient } from './vinted.js';
 import { matchesSearch, compareChronological, searchLabel } from './matcher.js';
 import { fetchListings } from './listings.js';
+import { feedEntry } from './feed.js';
 import { ResaleEstimator } from './pricing.js';
 import { createLogger, errorMessage } from './logger.js';
 
@@ -179,6 +180,7 @@ export class Monitor {
       try {
         await this.notifier.postItem(item, search, resale);
         this.store.markSeen([item.id]);
+        this.store.addFeedItem(feedEntry(item, search, resale, this.store.getConfig().vinted.domain));
         sent += 1;
         stat.posted += 1;
         stat.lastPostAt = new Date().toISOString();

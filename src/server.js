@@ -1,7 +1,6 @@
 import express from 'express';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   APP_VERSION, CONDITIONS, DOMAINS, INTERVAL_MIN, INTERVAL_MAX, DISCORD_INVITE_PERMISSIONS,
 } from './constants.js';
@@ -12,6 +11,7 @@ import { matchesSearch, searchLabel, searchTexts } from './matcher.js';
 import { fetchListings } from './listings.js';
 import { ResaleEstimator, MIN_SAMPLE } from './pricing.js';
 import { createLogger, errorMessage, logEvents, recentLogs } from './logger.js';
+import { createAuth } from './auth.js';
 
 const log = createLogger('Dashboard');
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -22,46 +22,6 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
-}
-
-const AUTH_MAX_FAILURES = 10;
-const AUTH_BLOCK_MS = 15 * 60_000;
-
-function sameSecret(a, b) {
-  const hash = (v) => createHash('sha256').update(String(v)).digest();
-  return timingSafeEqual(hash(a), hash(b));
-}
-
-// HTTP Basic auth (any user name) with a per-IP lockout after repeated failures.
-function passwordGate(password) {
-  const failures = new Map();
-  return (req, res, next) => {
-    const ip = req.socket.remoteAddress || 'inconnu';
-    const now = Date.now();
-    const entry = failures.get(ip);
-    if (entry?.blockedUntil > now) {
-      res.status(429).send('Trop de tentatives : réessayez dans 15 minutes.');
-      return;
-    }
-
-    const [scheme, encoded] = String(req.headers.authorization || '').split(' ');
-    if (scheme === 'Basic' && encoded) {
-      const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-      if (sameSecret(decoded.slice(decoded.indexOf(':') + 1), password)) {
-        failures.delete(ip);
-        next();
-        return;
-      }
-      if (failures.size > 1000) failures.clear();
-      // A lockout that has expired starts a fresh count.
-      const count = (entry && !entry.blockedUntil ? entry.count : 0) + 1;
-      failures.set(ip, { count, blockedUntil: count >= AUTH_MAX_FAILURES ? now + AUTH_BLOCK_MS : 0 });
-      if (count >= AUTH_MAX_FAILURES) log.warn(`Dashboard : ${count} mots de passe erronés depuis ${ip}, accès bloqué 15 minutes`);
-    }
-
-    res.set('WWW-Authenticate', 'Basic realm="HLM", charset="UTF-8"');
-    res.status(401).send('Mot de passe requis.');
-  };
 }
 
 const route = (handler) => (req, res, next) => {
@@ -118,7 +78,7 @@ function previewItem(item) {
   };
 }
 
-export function createServer({ store, service, port, host, password = '' }) {
+export function createServer({ store, service, port, host, user = 'admin', password = '' }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -130,7 +90,6 @@ export function createServer({ store, service, port, host, password = '' }) {
   }
   const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
 
-  if (password) app.use(passwordGate(password));
 
   // Blocks DNS-rebinding and cross-site requests from web pages opened in the same browser.
   app.use((req, res, next) => {
@@ -146,6 +105,12 @@ export function createServer({ store, service, port, host, password = '' }) {
   });
 
   app.use(express.json({ limit: '64kb' }));
+
+  const auth = createAuth({ user, password, secret: password ? store.sessionSecret() : '' });
+  app.use(auth.gate);
+  app.post('/api/login', auth.login);
+  app.post('/api/logout', auth.logout);
+
   app.use(express.static(PUBLIC_DIR, { index: 'index.html' }));
 
   // Returns null when the bot was not running, otherwise { ok, error }.
@@ -171,6 +136,7 @@ export function createServer({ store, service, port, host, password = '' }) {
   app.get('/api/bootstrap', (req, res) => {
     res.json({
       version: APP_VERSION,
+      auth: { enabled: auth.enabled, user: auth.enabled ? auth.user : null },
       config: publicConfig(store.getConfig()),
       searches: store.listSearches(),
       conditions: CONDITIONS,
@@ -325,6 +291,19 @@ export function createServer({ store, service, port, host, password = '' }) {
   }));
 
   // ---------- Searches ----------
+
+  // ---------- Listings feed ----------
+
+  app.get('/api/feed', (req, res) => {
+    const after = Number.parseInt(req.query.after, 10);
+    res.json(store.listFeed(Number.isFinite(after) && after > 0 ? after : 0));
+  });
+
+  app.delete('/api/feed', (req, res) => {
+    store.clearFeed();
+    log.info("Fil d'annonces vidé");
+    res.status(204).end();
+  });
 
   app.get('/api/searches', (req, res) => {
     res.json(store.listSearches());

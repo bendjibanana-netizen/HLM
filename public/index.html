@@ -13,14 +13,53 @@
       <span class="logo">HLM</span>
       <span class="brand-sub">Vinted → Discord <span id="app-version" class="muted"></span></span>
     </div>
+    <nav class="views-nav" aria-label="Pages">
+      <a href="#annonces" class="view-link" data-view="feed">Annonces <span id="feed-badge" class="new-badge hidden"></span></a>
+      <a href="#configuration" class="view-link" data-view="config">Configuration</a>
+    </nav>
     <div class="topbar-actions">
       <span id="bot-pill" class="pill" data-state="stopped"><span class="dot"></span><span id="bot-pill-text">Arrêté</span></span>
       <button id="btn-toggle" class="btn btn-primary" type="button" disabled>Démarrer</button>
+      <button id="btn-logout" class="btn btn-icon hidden" type="button" title="Déconnexion" aria-label="Déconnexion">⏻</button>
     </div>
   </header>
 
-  <main class="layout">
-    <div id="banner" class="banner hidden" role="status"></div>
+  <div id="banner" class="banner layout-banner hidden" role="status"></div>
+
+  <main class="layout hidden" id="view-feed">
+    <section class="card feed-toolbar">
+      <div class="feed-tabs" role="tablist" aria-label="Affichage">
+        <button class="feed-tab active" type="button" role="tab" data-tab="all">Toutes <span class="count" id="count-all">0</span></button>
+        <button class="feed-tab" type="button" role="tab" data-tab="priority">★ Prioritaires <span class="count" id="count-priority">0</span></button>
+        <button class="feed-tab" type="button" role="tab" data-tab="margin">Meilleures marges <span class="count" id="count-margin">0</span></button>
+      </div>
+      <div class="feed-filters">
+        <input id="ff-text" type="search" placeholder="Rechercher dans les titres" aria-label="Rechercher dans les titres">
+        <select id="ff-search" aria-label="Recherche"><option value="">Toutes recherches</option></select>
+        <select id="ff-brand" aria-label="Marque"><option value="">Toutes marques</option></select>
+        <div class="price-range">
+          <input id="ff-min" type="number" min="0" step="1" inputmode="decimal" placeholder="Min €" aria-label="Prix minimum">
+          <span class="muted">–</span>
+          <input id="ff-max" type="number" min="0" step="1" inputmode="decimal" placeholder="Max €" aria-label="Prix maximum">
+        </div>
+        <select id="ff-sort" aria-label="Trier">
+          <option value="recent">Plus récentes</option>
+          <option value="margin">Meilleure marge</option>
+          <option value="price-asc">Prix croissant</option>
+          <option value="price-desc">Prix décroissant</option>
+        </select>
+        <button id="ff-reset" class="btn btn-sm" type="button">Réinitialiser</button>
+      </div>
+    </section>
+    <div class="feed-summary">
+      <span id="feed-count" class="muted"></span>
+      <button id="btn-clear-feed" class="btn btn-sm btn-danger" type="button">Vider la liste</button>
+    </div>
+    <div id="feed-list" class="feed-grid"></div>
+    <div id="feed-empty" class="empty hidden"></div>
+  </main>
+
+  <main class="layout hidden" id="view-config">
 
     <section class="stats" aria-label="Statistiques">
       <div class="stat"><span class="stat-value" id="stat-posted">0</span><span class="stat-label">Annonces envoyées</span></div>

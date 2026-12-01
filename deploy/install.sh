@@ -16,9 +16,8 @@ PORT=3000
 NODE_MAJOR=22
 METADATA=http://metadata.google.internal/computeMetadata/v1/instance
 
-say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
-warn() { printf '\033[1;33m%s\033[0m\n' "$*"; }
-die() { printf '\n\033[1;31mErreur : %s\033[0m\n' "$*" >&2; exit 1; }
+# shellcheck source=deploy/common.sh
+source "$APP_DIR/deploy/common.sh"
 metadata() { curl -fs -m 2 -H 'Metadata-Flavor: Google' "$METADATA/$1" 2>/dev/null || true; }
 node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 
@@ -86,37 +85,36 @@ import_file "$HOME/seen.json" "$APP_DIR/data/seen.json"
 
 say "Accès au dashboard"
 if sudo test -f "$ENV_FILE"; then
-  echo "Réglages existants conservés ($ENV_FILE). Pour les changer : sudo nano $ENV_FILE"
+  echo "Réglages existants conservés ($ENV_FILE)."
+  echo "Pour changer l'identifiant ou le mot de passe : bash $APP_DIR/deploy/set-login.sh"
   MODE="$(sudo grep -q '^HOST=0.0.0.0' "$ENV_FILE" && echo web || echo tunnel)"
+  LOGIN_USER="$(sudo sed -n 's/^DASHBOARD_USER=//p' "$ENV_FILE" | tr -d '"')"
+  LOGIN_USER="${LOGIN_USER:-admin}"
 else
   echo "Comment voulez-vous ouvrir le dashboard ?"
-  echo "  1) Depuis mon navigateur avec un mot de passe : http://IP-DU-SERVEUR:$PORT"
+  echo "  1) Depuis mon navigateur, avec un identifiant et un mot de passe : http://IP-DU-SERVEUR:$PORT"
   echo "  2) Uniquement par tunnel SSH (le plus sûr, demande l'outil gcloud sur votre PC)"
   read -r -p "Votre choix [1] : " choice
   if [ "${choice:-1}" = "2" ]; then
     MODE=tunnel
     HOST=127.0.0.1
-    PASSWORD=""
+    LOGIN_USER=""
+    LOGIN_PASSWORD=""
   else
     MODE=web
     HOST=0.0.0.0
-    while true; do
-      read -r -s -p "Mot de passe du dashboard (8 caractères minimum) : " PASSWORD; echo
-      if [ ${#PASSWORD} -lt 8 ]; then warn "Trop court."; continue; fi
-      case "$PASSWORD" in
-        *[[:space:]\"\'\\\$\`]*) warn "Évitez les espaces et les caractères \" ' \\ \$ \`"; continue ;;
-      esac
-      read -r -s -p "Confirmez le mot de passe : " CONFIRM; echo
-      [ "$PASSWORD" = "$CONFIRM" ] && break
-      warn "Les deux mots de passe sont différents."
-    done
+    ask_login_user
+    ask_login_password
   fi
   {
     echo "HLM_NO_BROWSER=1"
     echo "HLM_AUTOSTART=1"
     echo "PORT=$PORT"
     echo "HOST=$HOST"
-    if [ -n "$PASSWORD" ]; then echo "DASHBOARD_PASSWORD=\"$PASSWORD\""; fi
+    if [ -n "$LOGIN_PASSWORD" ]; then
+      echo "DASHBOARD_USER=$LOGIN_USER"
+      echo "DASHBOARD_PASSWORD=\"$LOGIN_PASSWORD\""
+    fi
   } | sudo tee "$ENV_FILE" >/dev/null
   sudo chmod 600 "$ENV_FILE"
   sudo chown root:root "$ENV_FILE"
@@ -158,7 +156,7 @@ IP="$(metadata network-interfaces/0/access-configs/0/external-ip)"
 
 say "Terminé"
 if [ "$MODE" = "web" ]; then
-  echo "Dashboard : http://${IP:-IP-DU-SERVEUR}:$PORT  (n'importe quel nom d'utilisateur + votre mot de passe)"
+  echo "Dashboard : http://${IP:-IP-DU-SERVEUR}:$PORT  (identifiant : $LOGIN_USER)"
   echo
   echo "Il faut ouvrir le port $PORT une seule fois. Dans Google Cloud Shell (icône >_ en haut de la console) :"
   echo "  gcloud compute firewall-rules create hlm-dashboard --allow=tcp:$PORT --target-tags=hlm --description=\"Dashboard HLM\""
@@ -172,6 +170,7 @@ fi
 echo
 echo "Journal en direct : sudo journalctl -u $SERVICE -f"
 echo "Mettre à jour     : bash $APP_DIR/deploy/update.sh"
+echo "Identifiants      : bash $APP_DIR/deploy/set-login.sh"
 echo "Arrêter / relancer: sudo systemctl stop $SERVICE   /   sudo systemctl restart $SERVICE"
 echo
 warn "Pensez à arrêter le bot sur votre PC : deux bots actifs enverraient chaque annonce en double."

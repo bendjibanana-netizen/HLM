@@ -10,6 +10,7 @@ const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const DASHBOARD_URL = `http://localhost:${PORT}`;
 const PASSWORD = process.env.DASHBOARD_PASSWORD || '';
+const USER = (process.env.DASHBOARD_USER || 'admin').trim() || 'admin';
 const AUTOSTART_RETRY_MAX_MS = 5 * 60_000;
 
 let closing = false;
@@ -28,7 +29,7 @@ function openBrowser(url) {
 
 function flushSeenSafely() {
   try {
-    store.flushSeen();
+    store.flushAll();
   } catch (err) {
     log.error(`Sauvegarde des annonces vues impossible : ${errorMessage(err)}`);
   }
@@ -58,7 +59,7 @@ async function main() {
 
   let server;
   try {
-    server = await createServer({ store, service, port: PORT, host: HOST, password: PASSWORD });
+    server = await createServer({ store, service, port: PORT, host: HOST, user: USER, password: PASSWORD });
   } catch (err) {
     if (err?.code === 'EADDRINUSE') {
       log.error(`Le port ${PORT} est déjà utilisé : HLM est sûrement déjà lancé dans une autre fenêtre. Ouverture de ${DASHBOARD_URL}`);
@@ -72,7 +73,7 @@ async function main() {
 
   log.success(`Dashboard prêt : ${DASHBOARD_URL}`);
   if (HOST !== '127.0.0.1' && HOST !== 'localhost') {
-    log.info(`Dashboard accessible depuis le réseau sur le port ${PORT}${PASSWORD ? ', protégé par mot de passe' : ''}`);
+    log.info(`Dashboard accessible depuis le réseau sur le port ${PORT}${PASSWORD ? `, connexion requise (identifiant : ${USER})` : ''}`);
   }
   openBrowser(DASHBOARD_URL);
 

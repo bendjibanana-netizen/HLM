@@ -18,6 +18,9 @@ const DATA_DIR = join(ROOT, 'data');
 const CONFIG_FILE = join(ROOT, 'config.json');
 const SEARCHES_FILE = join(DATA_DIR, 'searches.json');
 const SEEN_FILE = join(DATA_DIR, 'seen.json');
+const FEED_FILE = join(DATA_DIR, 'feed.json');
+const SECRET_FILE = join(DATA_DIR, 'session-secret');
+const FEED_LIMIT = 500;
 
 const SEEN_LIMIT = 50000;
 const SEEN_FLUSH_DELAY = 2000;
@@ -387,4 +390,81 @@ export function flushSeen() {
   if (!seenDirty) return;
   writeJson(SEEN_FILE, seenOrder);
   seenDirty = false;
+}
+
+export function flushAll() {
+  flushSeen();
+  flushFeed();
+}
+
+// ---------- Listings feed (what was sent to Discord, shown in the dashboard) ----------
+
+let feed = null;
+let feedDirty = false;
+let feedTimer = null;
+
+function loadFeed() {
+  if (feed) return;
+  const raw = readJson(FEED_FILE, null);
+  const items = Array.isArray(raw?.items) ? raw.items.filter((i) => isObject(i) && Number.isInteger(i.seq)) : [];
+  const maxSeq = items.reduce((max, i) => Math.max(max, i.seq), 0);
+  feed = { seq: Number.isInteger(raw?.seq) ? Math.max(raw.seq, maxSeq) : maxSeq, items };
+}
+
+export function addFeedItem(entry) {
+  loadFeed();
+  feed.seq += 1;
+  feed.items.push({ ...entry, seq: feed.seq });
+  if (feed.items.length > FEED_LIMIT) feed.items.splice(0, feed.items.length - FEED_LIMIT);
+  feedDirty = true;
+  if (!feedTimer) {
+    feedTimer = setTimeout(() => {
+      feedTimer = null;
+      try {
+        flushFeed();
+      } catch (err) {
+        log.error(`Sauvegarde du fil d'annonces impossible : ${errorMessage(err)}`);
+      }
+    }, SEEN_FLUSH_DELAY);
+    feedTimer.unref?.();
+  }
+  return feed.seq;
+}
+
+// Newest first. `after` returns only entries added since that sequence number.
+export function listFeed(after = 0) {
+  loadFeed();
+  return { seq: feed.seq, items: feed.items.filter((i) => i.seq > after).reverse() };
+}
+
+export function clearFeed() {
+  loadFeed();
+  feed.items = [];
+  feedDirty = true;
+  flushFeed();
+}
+
+export function flushFeed() {
+  if (feedTimer) {
+    clearTimeout(feedTimer);
+    feedTimer = null;
+  }
+  if (!feedDirty) return;
+  writeJson(FEED_FILE, feed);
+  feedDirty = false;
+}
+
+// ---------- Dashboard sessions ----------
+
+export function sessionSecret() {
+  try {
+    const existing = readFileSync(SECRET_FILE, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // Created below.
+  }
+  const secret = randomBytes(32).toString('hex');
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
+  return secret;
 }
