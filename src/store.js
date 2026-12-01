@@ -229,6 +229,10 @@ function newId() {
 function loadSearches() {
   const raw = readJson(SEARCHES_FILE, []);
   if (!Array.isArray(raw)) return [];
+  // The warm-up flag only means something together with the list of listings already seen:
+  // searches copied to a new machine without seen.json must set the current listings aside again.
+  const seenKnown = existsSync(SEEN_FILE);
+  if (!seenKnown && raw.length) log.info('Aucune annonce déjà vue enregistrée : les recherches ignoreront les annonces actuellement en ligne');
   const result = [];
   const ids = new Set();
   for (const entry of raw) {
@@ -252,8 +256,8 @@ function loadSearches() {
       id,
       ...parsed,
       // Searches from older versions already ran, so they are not re-initialised.
-      warmedUp: entry.warmedUp === undefined ? true : entry.warmedUp === true,
-      warmedUpAt: typeof entry.warmedUpAt === 'string' ? entry.warmedUpAt : null,
+      warmedUp: seenKnown && (entry.warmedUp === undefined || entry.warmedUp === true),
+      warmedUpAt: seenKnown && typeof entry.warmedUpAt === 'string' ? entry.warmedUpAt : null,
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : now,
       updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : now,
     });

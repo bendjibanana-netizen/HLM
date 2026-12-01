@@ -4,9 +4,13 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SERVICE=hlm
-ENV_FILE=/etc/hlm.env
-UNIT_FILE=/etc/systemd/system/hlm.service
+SERVICE=vinted-bot
+ENV_FILE=/etc/vinted-bot.env
+UNIT_FILE=/etc/systemd/system/vinted-bot.service
+UNIT_DESCRIPTION="HLM - Bot Vinted vers Discord"
+# Versions 3.4.x installed the bot as "hlm", a name other programs may legitimately use.
+LEGACY_UNIT=/etc/systemd/system/hlm.service
+LEGACY_ENV=/etc/hlm.env
 RUN_USER="$(id -un)"
 PORT=3000
 NODE_MAJOR=22
@@ -23,6 +27,22 @@ command -v apt-get >/dev/null || die "ce script fonctionne sur Debian ou Ubuntu.
 command -v sudo >/dev/null || die "la commande sudo est nécessaire."
 command -v systemctl >/dev/null || die "systemd est nécessaire pour faire tourner le bot en continu."
 [ -f "$APP_DIR/main.js" ] || die "lancez ce script depuis le dossier du bot (deploy/install.sh)."
+
+# Never take over a service that belongs to another program.
+if sudo test -f "$UNIT_FILE" && ! sudo grep -qF "Description=$UNIT_DESCRIPTION" "$UNIT_FILE"; then
+  die "un autre programme utilise déjà le service $SERVICE ($UNIT_FILE). Rien n'a été modifié."
+fi
+
+if sudo test -f "$LEGACY_UNIT" && sudo grep -qF "Description=$UNIT_DESCRIPTION" "$LEGACY_UNIT"; then
+  say "Migration de l'ancien service « hlm » vers « $SERVICE »"
+  sudo systemctl disable --now hlm >/dev/null 2>&1 || true
+  sudo rm -f "$LEGACY_UNIT"
+  if sudo test -f "$LEGACY_ENV" && sudo grep -q '^HLM_AUTOSTART=' "$LEGACY_ENV" && ! sudo test -f "$ENV_FILE"; then
+    sudo mv "$LEGACY_ENV" "$ENV_FILE"
+  fi
+  sudo systemctl daemon-reload
+  echo "Le nom de service « hlm » est de nouveau libre."
+fi
 
 say "Paquets système"
 missing=()
@@ -62,6 +82,7 @@ import_file() {
 }
 import_file "$HOME/config.json" "$APP_DIR/config.json"
 import_file "$HOME/searches.json" "$APP_DIR/data/searches.json"
+import_file "$HOME/seen.json" "$APP_DIR/data/seen.json"
 
 say "Accès au dashboard"
 if sudo test -f "$ENV_FILE"; then
@@ -104,7 +125,7 @@ fi
 say "Service système (démarrage automatique, redémarrage en cas de plantage)"
 sudo tee "$UNIT_FILE" >/dev/null <<EOF
 [Unit]
-Description=HLM - Bot Vinted vers Discord
+Description=$UNIT_DESCRIPTION
 After=network-online.target
 Wants=network-online.target
 

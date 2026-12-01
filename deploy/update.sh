@@ -3,7 +3,7 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SERVICE=hlm
+SERVICE=vinted-bot
 
 die() { printf '\n\033[1;31mErreur : %s\033[0m\n' "$*" >&2; exit 1; }
 
@@ -16,6 +16,12 @@ git fetch --quiet origin "$BRANCH"
 git merge --quiet --ff-only FETCH_HEAD \
   || die "des fichiers du bot ont été modifiés sur le serveur ; annulez ces modifications (git status) puis relancez."
 AFTER="$(git rev-parse --short HEAD)"
+
+# Installs from before the service was renamed are migrated by the installer (non-interactive here).
+if [ ! -f "/etc/systemd/system/$SERVICE.service" ]; then
+  echo "Mise à jour de l'installation du service…"
+  exec bash "$APP_DIR/deploy/install.sh"
+fi
 
 if [ "$BEFORE" = "$AFTER" ]; then
   echo "Déjà à jour ($AFTER)."
